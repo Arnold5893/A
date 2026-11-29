@@ -1,0 +1,13 @@
+import EmbeddedPostgres from 'embedded-postgres';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+const databaseDir=resolve('.local/postgres');
+const pg=new EmbeddedPostgres({databaseDir,user:'daylight',password:'daylight_local',port:5432,persistent:true,autoRehydrateSymlinks:true});
+if(!existsSync(resolve(databaseDir,'PG_VERSION')))await pg.initialise();
+await pg.start();
+const client=pg.getPgClient();await client.connect();
+const result=await client.query("SELECT 1 FROM pg_database WHERE datname = 'daylight'");if(!result.rowCount)await pg.createDatabase('daylight');
+const test=await client.query("SELECT 1 FROM pg_database WHERE datname = 'daylight_test'");if(!test.rowCount)await pg.createDatabase('daylight_test');await client.end();
+console.log('PostgreSQL 17 ready on localhost:5432; daylight + daylight_test');
+const stop=async()=>{await pg.stop();process.exit(0);};process.on('SIGINT',stop);process.on('SIGTERM',stop);
+setInterval(()=>{},60000);

@@ -1,0 +1,42 @@
+{
+  "measuredAt": "2026-11-28T02:49:47.336Z",
+  "machine": {
+    "hostname": "DESKTOP-8RF6KE4",
+    "os": "win32 10.0.22631",
+    "cpu": "Intel(R) Core(TM) i7-14650HX",
+    "ramGiB": 32
+  },
+  "dataset": {
+    "documents": 1000,
+    "tasks": 10000,
+    "timeEntries": 50000
+  },
+  "executable": "packaged",
+  "coldStartMs": 613.4900999999991,
+  "firstPageMs": 195.53520000000208,
+  "recordRenderMs": 1011.9314000000013,
+  "editMs": 194.86629999999786,
+  "memory": [
+    {
+      "type": "Browser",
+      "workingSetKiB": 157380,
+      "privateKiB": 117908
+    },
+    {
+      "type": "GPU",
+      "workingSetKiB": 171616,
+      "privateKiB": 140628
+    },
+    {
+      "type": "Utility",
+      "workingSetKiB": 50216,
+      "privateKiB": 12368
+    },
+    {
+      "type": "Tab",
+      "workingSetKiB": 486520,
+      "privateKiB": 429840
+    }
+  ],
+  "note": "编辑响应包含自动化驱动耗时；内存为此时采样，非长期稳定值。"
+}

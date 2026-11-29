@@ -1,0 +1,98 @@
+# A
+
+当前源码已按 2026-11-29 清单改造。开发运行使用 `pnpm dev:desktop`；根 PRD 已原位修订，见 [本轮实施与验证](docs/V2_IMPLEMENTATION.md)。
+release 中已有的 1.0.0 安装包及源码压缩包为前一版产物，不包含本轮修改。
+
+Windows 优先的计划、文档与记录桌面应用。React 界面打包在 Electron 内，独立 Fastify API 与 PostgreSQL 保存账号和私人数据。采用 Notion 风格的黑白灰界面，不依赖模型 API 或商业编辑器服务。
+
+## 使用
+
+安装 `release/A Setup 1.0.0.exe`，启动 **A**。首次登录可展开“服务地址”填写已部署的 API 地址；远程服务使用 HTTPS，本机开发可以使用 `http://localhost:3001`。每位用户注册自己的邮箱与密码。
+
+- **今天**定位同一份当天文档，使用自由待办与其他内容块。日历与总记录消费同一 Task，修改后同步。
+- 文件树包含每日计划、文档、随笔；支持子文件夹、子文档、画廊/列表、移动、重命名、回收恢复和文件夹模板。
+- **习惯没有独立文件夹**。从计划的“加入习惯”或设置的“维护习惯”进入。可启停、设累计时长目标，恢复当天已移除的实例。
+- 编辑器使用 `+` 插入内容，`/` 是普通字符。支持标题、粗斜体、列表、普通待办、代码、引用、普通表格、分栏、子文档、集合和嵌入视图。内容块菜单可把普通列表转为参与记录，或反向转换；文档菜单可拖动排列块。
+- 事项只需名称，日期、时长、进度、标签、反思均可留空。悬停“打开”进入属性和用时分段。
+- 总记录只汇总明确加入的事项。表头可改名、拖列、调宽、排序、隐藏/恢复列，支持自定义属性。搜索与习惯开关只改变个人显示。
+- 共享给已注册邮箱，对方查看整张总记录并评论/回复，不能编辑任务或打开私密资料正文。没有假分享或公开链接。
+- 导入 `.md`、`.txt`、`.docx` 到可编辑普通文档，不套模板、不自动生成 Task。`.doc` 需先另存为 `.docx`。Word 保留语义内容，不承诺精确排版；图片、复杂对象等有转换说明。无需安装 Microsoft Word。
+- 文档可导出 Markdown，总记录可导出 CSV，设置可导出不含密码/会话的 JSON 备份。
+
+安装包未代码签名。保留系统正常安全检查，不需要关闭安全保护。版本覆盖升级保留 userData；卸载不删除服务端数据。实际检查范围见 [VERIFICATION](docs/VERIFICATION.md)。
+
+## 开发启动
+
+日常开发直接运行：
+
+```powershell
+pnpm dev:desktop
+```
+
+此命令检查本地 API；需要时启动 PostgreSQL、执行迁移、启动 API，随后打开 Electron。
+首次打开自动进入“本地空间”，无需输入邮箱或密码。设备身份通过系统加密存储保留，重启继续使用同一空间。
+原有注册、登录和认证 API 保留；通过账户菜单退出后，可选择邮箱登录或直接进入本地空间。
+本地空间与邮箱账户分别保存数据，目前不自动合并。不要删除 userData 中的本地身份文件。
+如果 API 无法访问，界面显示连接错误和重试按钮，不再把网络错误当成未登录。
+此启动编排适用于源码开发模式；此前生成的安装包尚未包含本次更改。
+下面的分步命令用于首次准备依赖或分别调试各服务。
+
+Node.js **24 LTS**、pnpm **10.33.0**。生产数据库为 PostgreSQL 17。终端用户无需这些开发工具。
+
+PowerShell：
+
+```powershell
+corepack enable
+Copy-Item .env.example .env
+# 编辑 .env，替换 BETTER_AUTH_SECRET；部署时也替换 DB_PASSWORD
+pnpm install --frozen-lockfile
+pnpm exec install-electron
+docker compose up -d db
+pnpm db:generate
+pnpm db:migrate
+pnpm dev:api
+```
+
+bash：
+
+```bash
+corepack enable
+cp .env.example .env
+pnpm install --frozen-lockfile
+pnpm exec install-electron
+docker compose up -d db
+pnpm db:generate
+pnpm db:migrate
+pnpm dev:api
+```
+
+另一个终端执行 `pnpm dev:desktop`，直接启动 Electron 窗口。首次注册即可使用，不预置用户密码或完成数据。
+
+没有 Docker 的开发机，可另开终端运行 `pnpm dev:db`。这是可选的本机 PostgreSQL 17 开发启动工具，数据写到 `.local/postgres`，仅绑定回环地址；不是桌面应用的运行要求。默认开发账号和数据库与 `.env.example` 一致。脚本同时准备独立 `daylight_test` 数据库；生产不要使用示例口令。
+
+## 检查与发行
+
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test
+# 独立 *_test PostgreSQL 数据库先执行迁移，详见 docs/VERIFICATION.md
+pnpm test:integration
+pnpm build:api
+pnpm build:desktop
+pnpm test:desktop-e2e
+# Windows x64 构建机
+pnpm dist:win
+```
+
+桌面 E2E 启动两套真实 Electron 窗口，使用隔离 userData 和独立数据库；系统文件选择器在测试中返回受控样本文件，实际转换 Worker、API 和数据库仍运行真实代码。
+
+输出目录：API `dist/api`，桌面 `apps/desktop/out`，安装包、源码压缩包和校验值 `release`。`pnpm dist:win` 生成完整 NSIS 包，包含运行时、界面和导入 Worker，以及不含凭据/依赖/运行数据的 `A-1.0.0-source.zip`。开发服务器关闭后仍能打开客户端；登录数据操作需要 API 服务。
+
+服务端部署、HTTPS、数据库备份与恢复见 [OPERATIONS](docs/OPERATIONS.md)；架构与差异见 [ADR-001](docs/ADR-001.md)、[ADR-002](docs/ADR-002.md)，依赖与许可见 [DEPENDENCIES](docs/DEPENDENCIES.md)。
+
+## 范围
+
+首版没有实时多人编辑、完整离线数据库、多端冲突自动合并、外部日历同步、Word 精确版式还原、附件存储、AI 自动规划或自动更新服务器。断网时保留已加载界面和本机文档草稿，失败明确显示，允许重试。不会把失败标为“已保存”。
+
+项目使用 MIT 许可；本次原始 PRD 与 HTML 参考文件保留。

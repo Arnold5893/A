@@ -1,0 +1,46 @@
+import { _electron as electron, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:resolve('.local/habit-card-'+randomUUID())}});
+try{
+ const page=await app.firstWindow();
+ await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible({timeout:30000});
+ const original=await page.getByLabel('文档标题',{exact:true}).inputValue();
+ await expect(page.locator('.new-task-form,.inline-new')).toHaveCount(0);
+ await page.getByRole('button',{name:'文档菜单',exact:true}).click();
+ await expect(page.getByRole('button',{name:'维护习惯',exact:true})).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ // Legacy maintenance documents must not surface as a second entry in the workspace.
+ await page.evaluate(()=>window.aDesktop.request('habitMaintenance'));
+ await page.reload();await expect(page.getByRole('button',{name:'Today',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'设置',exact:true}).click();
+ await page.locator('.settings-navigation').getByRole('button',{name:'工作区',exact:true}).click();
+ await page.getByRole('button',{name:'习惯维护',exact:true}).click();
+ const card=page.getByRole('dialog',{name:'习惯维护',exact:true});
+ await expect(card).toBeVisible();await expect(card.getByLabel('习惯名称')).toHaveCount(3);
+ await expect(page.getByLabel('新习惯')).toHaveCount(0);
+ await expect(page.getByText('恢复已移除的每日习惯',{exact:true})).toHaveCount(0);
+ await card.locator('.habit-card-content').click({button:'right',position:{x:200,y:195}});
+ await page.getByRole('button',{name:'新建习惯',exact:true}).click();
+ await page.getByRole('dialog',{name:'新建习惯',exact:true}).getByLabel('习惯名称').fill('右键新增习惯');
+ await page.getByRole('dialog',{name:'新建习惯',exact:true}).getByRole('button',{name:'保存',exact:true}).click();
+ await expect(card.getByLabel('习惯名称')).toHaveCount(4);
+ await card.getByLabel('关闭',{exact:true}).click();
+ await page.getByRole('dialog',{name:'设置',exact:true}).getByLabel('关闭',{exact:true}).click();
+ await expect(page.getByLabel('文档标题',{exact:true})).toHaveValue(original);
+ await expect(page.locator('.file-tree').getByText('习惯维护',{exact:true})).toHaveCount(0);
+ await page.getByLabel('事项名称').first().click({button:'right'});
+ await page.getByRole('button',{name:'新建事项',exact:true}).click();
+ await expect(page.getByLabel('事项名称').last()).toHaveValue('');
+ await page.getByLabel('事项名称').last().fill('通过右键创建');
+ await page.getByLabel('事项名称').last().press('Enter');
+ await expect(page.getByLabel('事项名称').last()).toHaveValue('');
+ await page.getByRole('button',{name:'日历',exact:true}).first().click();
+ await page.locator('.a-day-cell').first().click({button:'right'});
+ await page.getByRole('button',{name:'新建事项',exact:true}).click();
+ await page.getByLabel('新事项名称').fill('右键日历新增');
+ await page.getByLabel('新事项名称').press('Enter');
+ await expect(page.getByText('右键日历新增',{exact:true}).first()).toBeVisible();
+ await expect(page.locator('.new-task-form,.inline-new')).toHaveCount(0);
+ console.log('PASS: settings-only habit card; removed persistent add/recovery controls and legacy document entry; context creation works in habits, document groups and calendar; Enter continues tasks');
+}finally{await app.close()}

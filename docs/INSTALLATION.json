@@ -1,0 +1,13 @@
+{
+  "measuredAt": "2026-11-28T10:56:59.4812174+08:00",
+  "initialInstallExit": 0,
+  "installedAsarMatchedRelease": true,
+  "overwriteInstallExit": 0,
+  "sameVersionOverwrite": true,
+  "encryptedSessionAndConfigPreserved": true,
+  "persistedFilesChecked": 2,
+  "uninstallExit": 0,
+  "applicationExecutableRemoved": true,
+  "isolatedUserDataRetained": true,
+  "signed": false
+}

@@ -1,0 +1,1 @@
+{ "extends": "../../tsconfig.json", "compilerOptions": { "noEmit": false, "allowImportingTsExtensions": false, "rootDir": "../..", "outDir": "../../dist/api", "declaration": false }, "include": ["src/**/*.ts", "../../packages/**/*.ts"] }

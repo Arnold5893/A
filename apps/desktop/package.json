@@ -1,0 +1,1 @@
+{ "name": "a-desktop", "version": "1.0.0", "private": true, "type": "module", "main": "out/main/index.js", "description": "A 每日计划与记录", "author": "A contributors", "license": "MIT", "dependencies": {} }

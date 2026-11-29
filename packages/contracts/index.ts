@@ -1,0 +1,59 @@
+import { z } from 'zod';
+import { dateOnly } from '../date/index.js';
+export const id = z.string().uuid();
+export const recordDate = z.string().refine(v => { try { return dateOnly(v) === v; } catch { return false; } }, '日期格式应为 YYYY-MM-DD');
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export interface EditorNode { type: string; attrs?: Record<string, Json>; text?: string; marks?: { type: string; attrs?: Record<string, Json> }[]; content?: EditorNode[] }
+export interface TreeNode { id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; defaultTemplateId: string | null; templateEnabled: boolean;prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
+export interface TimeEntryDTO { id: string; durationSeconds: number | null; rawText: string | null; note: string; startedAt: string | null; endedAt: string | null }
+export interface TaskDTO {
+  id: string; title: string; recordDate: string | null; scheduledStart: string | null; scheduledEnd: string | null;
+  estimatedMinutes: number | null; estimatedRaw: string | null; completed: boolean | null; progressPercent: number | null;
+  actualSeconds: number; hasRecordedTime: boolean; unparsedTimeEntryCount: number; timeEntryCount: number;
+  reflection: string | null; tags: { id: string; name: string }[]; habitId: string | null; linkedDocumentLabel: string | null;
+  linkedDocumentId?: string | null; customValues: Record<string, Json>; version: number; directCalendar?: boolean; directRecords?: boolean; entries?: TimeEntryDTO[];
+}
+export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
+export interface DocumentDTO { nodeId: string; templateOriginId?: string | null; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
+export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; tags: string[] }
+export interface TemplateDTO { id: string; name: string }
+export interface FieldDTO { id: string; name: string; type: string; options: string[] }
+export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
+export interface UserDTO { id: string; name: string; email: string; timezone: string }
+export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; templates: TemplateDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
+export const taskPatch = z.object({
+  expectedVersion: z.number().int().positive(), title: z.string().max(10000).optional(), recordDate: recordDate.nullable().optional(),
+  completed: z.boolean().nullable().optional(), estimatedMinutes: z.number().nonnegative().nullable().optional(), estimatedRaw: z.string().max(200).nullable().optional(),
+  progressPercent: z.number().min(0).max(100).nullable().optional(), reflection: z.string().max(100000).nullable().optional(),
+  scheduledStart: z.iso.datetime().nullable().optional(), scheduledEnd: z.iso.datetime().nullable().optional(), linkedDocumentId: id.nullable().optional(),
+  directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), tags: z.array(z.string().min(1).max(100)).max(50).optional(), customValues: z.record(z.string(), z.json()).optional()
+}).strict();
+export const IMPORT_LIMITS = { batch: 20, bytes: 10 * 1024 * 1024, unpacked: 50 * 1024 * 1024, jsonBytes: 12 * 1024 * 1024, timeout: 30000 };
+export interface ImportFile { fileRef: string; name: string; size: number }
+export interface ImportResult { clientImportId: string; fileRef: string; name: string; state: string; documentId?: string; error?: string; warnings?: string[] }
+export interface Bridge {
+  config(): Promise<{ serverUrl: string }>;
+  configure(serverUrl: string): Promise<void>;
+  session(): Promise<UserDTO | null>;
+  login(input: { email: string; password: string; name?: string; timezone: string; register: boolean }): Promise<UserDTO>;
+  logout(): Promise<void>;
+  request<T>(operation: Operation, input?: Record<string, unknown>): Promise<T>;
+  draft: { read(id: string): Promise<{ content: EditorNode; version: number } | null>; write(id: string, value: { content: EditorNode; version: number }): Promise<void>; clear(id: string): Promise<void> };
+  imports: { selectFiles(): Promise<ImportFile[]>; start(input: { fileRefs: string[]; targetFolderId: string | null; encoding?: string }): Promise<ImportResult[]>; status(): Promise<ImportResult[]>; retry(id: string, encoding?: string): Promise<ImportResult[]>; cancel(): Promise<void> };
+  exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
+}
+export const operations = {
+  bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
+  documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
+  folderSettings: ['PATCH', '/folders/:id/settings'], templates: ['GET', '/templates'], saveTemplate: ['POST', '/templates'], updateTemplate: ['PATCH', '/templates/:id'],
+  permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'],
+  habitMaintenance: ['POST','/habits/maintenance-document'],
+  ensureDaily: ['POST', '/daily-plans/ensure'], ensureHabits: ['POST', '/documents/:id/habits/ensure'], habitOccurrences: ['GET', '/habit-occurrences'], habits: ['GET', '/habits'], createHabit: ['POST', '/habits'], updateHabit: ['PATCH', '/habits/:id'], suppressHabit: ['POST', '/habit-occurrences/:id/suppress'], restoreHabit: ['POST', '/habit-occurrences/:id/restore'],
+  taskOptions: ['GET', '/tasks'], referenceTask: ['POST', '/documents/:id/reference-task'], createTask: ['POST', '/tasks'], updateTask: ['PATCH', '/tasks/:id'], deleteTask: ['DELETE', '/tasks/:id'], task: ['GET', '/tasks/:id'], addTime: ['POST', '/tasks/:id/time-entries'], updateTime: ['PATCH', '/tasks/:id/time-entries/:entryId'], deleteTime: ['DELETE', '/tasks/:id/time-entries/:entryId'], manualDuration: ['PUT', '/tasks/:id/manual-duration'],
+  calendar: ['GET', '/calendar'], records: ['GET', '/records'], fields: ['GET', '/record-fields'], createField: ['POST', '/record-fields'], updateField: ['PATCH', '/record-fields/:id'], savePreference: ['PUT', '/view-preferences/:contextKey'], preference: ['GET', '/view-preferences/:contextKey'],
+  tags: ['GET', '/tags'], createTag: ['POST', '/tags'], updateTag: ['PATCH', '/tags/:id'],
+  shares: ['GET', '/shares'], share: ['POST', '/shares'], revokeShare: ['DELETE', '/shares/:id'], sharedFields: ['GET', '/shared/:ownerId/fields'], sharedRecords: ['GET', '/shared/:ownerId/records'], sharedTask: ['GET', '/shared/:ownerId/tasks/:id'],
+  comments: ['GET', '/record-tasks/:id/comments'], comment: ['POST', '/record-tasks/:id/comments'], editComment: ['PATCH', '/comments/:id'], deleteComment: ['DELETE', '/comments/:id'], analytics: ['GET', '/analytics'], settings: ['PATCH', '/settings'],
+  importDocument: ['POST', '/imports/documents'], importReceipt: ['GET', '/imports/receipts/:id'], export: ['GET', '/export']
+} as const;
+export type Operation = keyof typeof operations;

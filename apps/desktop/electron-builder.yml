@@ -1,0 +1,29 @@
+appId: app.a.desktop
+productName: A
+electronVersion: 45.5.0
+directories:
+  app: apps/desktop
+  output: release
+files:
+  - out/**/*
+  - package.json
+  - '!node_modules/**/*'
+  - '!**/node_modules/**/*'
+asar: true
+extraFiles:
+  - from: LICENSE
+    to: LICENSE.A.txt
+  - from: release/THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
+win:
+  icon: apps/desktop/resources/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  include: apps/desktop/resources/installer.nsh
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false

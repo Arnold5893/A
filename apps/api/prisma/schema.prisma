@@ -1,0 +1,283 @@
+generator client {
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+datasource db {
+  provider = "postgresql"
+}
+model User {
+  id String @id
+  name String
+  email String @unique
+  emailVerified Boolean @default(false)
+  image String?
+  timezone String @default("Asia/Shanghai")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sessions Session[]
+  accounts Account[]
+}
+model Session {
+  id String @id
+  expiresAt DateTime
+  token String @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+model Account {
+  id String @id
+  accountId String
+  providerId String
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken String?
+  refreshToken String?
+  idToken String?
+  accessTokenExpiresAt DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope String?
+  password String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([userId])
+}
+model Verification {
+  id String @id
+  identifier String
+  value String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([identifier])
+}
+model UserSetting {
+  ownerId String @id
+  dailyPlanFolderId String?
+  templateCalendarDefault Boolean @default(false)
+  templateRecordsDefault Boolean @default(false)
+  initialized Boolean @default(false)
+}
+model Node {
+  id String @id @default(uuid())
+  ownerId String
+  parentId String?
+  parent Node? @relation("Tree", fields: [parentId], references: [id])
+  children Node[] @relation("Tree")
+  kind String
+  title String @default("")
+  position Float @default(0)
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  document Document?
+  folder FolderSetting?
+  @@index([ownerId, parentId, position])
+}
+model Document {
+  nodeId String @id
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  content Json
+  schemaVersion Int @default(1)
+  version Int @default(1)
+  includeHabits Boolean @default(false)
+  calendarDefault Boolean @default(false)
+  recordsDefault Boolean @default(false)
+  templateOriginId String?
+  importMetadata Json?
+  groups RecordGroup[]
+  references DocumentTask[]
+}
+model FolderSetting {
+  nodeId String @id
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  view String @default("gallery")
+  defaultTemplateId String?
+  templateEnabled Boolean @default(false)
+  prefixMode String @default("none")
+  prefixText String @default("")
+}
+model Template {
+  id String @id @default(uuid())
+  ownerId String
+  name String
+  blueprint Json
+  version Int @default(1)
+  calendarDefault Boolean @default(false)
+  recordsDefault Boolean @default(false)
+  includeHabitsDefault Boolean @default(false)
+}
+model RecordGroup {
+  id String @id @default(uuid())
+  documentId String
+  document Document @relation(fields: [documentId], references: [nodeId], onDelete: Cascade)
+  nodeIdInEditor String
+  calendarEnabled Boolean @default(false)
+  recordsEnabled Boolean @default(false)
+  position Int @default(0)
+  references DocumentTask[]
+  @@unique([documentId, nodeIdInEditor])
+  @@index([documentId, calendarEnabled, recordsEnabled])
+}
+model DocumentTask {
+  id String @id @default(uuid())
+  documentId String
+  document Document @relation(fields: [documentId], references: [nodeId], onDelete: Cascade)
+  groupId String
+  group RecordGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  taskId String
+  task Task @relation(fields: [taskId], references: [id])
+  position Int @default(0)
+  @@unique([documentId, taskId])
+  @@index([taskId])
+}
+model Task {
+  id String @id @default(uuid())
+  ownerId String
+  title String @default("")
+  recordDate String?
+  scheduledStart DateTime?
+  scheduledEnd DateTime?
+  estimatedMinutes Float?
+  estimatedRaw String?
+  completed Boolean? @default(false)
+  progressPercent Float?
+  reflection String?
+  linkedDocumentId String?
+  directCalendar Boolean @default(false)
+  directRecords Boolean @default(false)
+  habitId String?
+  habitTargetSnapshot Float?
+  completionMode String @default("check")
+  customValues Json @default("{}")
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  completedAt DateTime?
+  deletedAt DateTime?
+  references DocumentTask[]
+  entries TimeEntry[]
+  tags TaskTag[]
+  @@index([ownerId, recordDate, deletedAt])
+}
+model TimeEntry {
+  id String @id @default(uuid())
+  ownerId String
+  taskId String
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  durationSeconds Float?
+  rawText String?
+  startedAt DateTime?
+  endedAt DateTime?
+  note String @default("")
+  source String @default("segment")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([taskId])
+}
+model HabitDefinition {
+  id String @id @default(uuid())
+  ownerId String
+  title String
+  kind String @default("check")
+  targetMinutes Float?
+  enabled Boolean @default(true)
+  activeFrom String
+  tags Json @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+  @@index([ownerId, enabled])
+}
+model HabitOccurrence {
+  id String @id @default(uuid())
+  ownerId String
+  habitId String
+  recordDate String
+  taskId String? @unique
+  suppressed Boolean @default(false)
+  @@unique([ownerId, habitId, recordDate])
+}
+model Tag {
+  id String @id @default(uuid())
+  ownerId String
+  name String
+  tasks TaskTag[]
+  @@unique([ownerId, name])
+}
+model TaskTag {
+  taskId String
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  tagId String
+  tag Tag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  @@id([taskId, tagId])
+}
+model CustomField {
+  id String @id @default(uuid())
+  ownerId String
+  name String
+  type String
+  options Json @default("[]")
+  archivedAt DateTime?
+}
+model ViewPreference {
+  ownerId String
+  contextKey String
+  settings Json
+  version Int @default(1)
+  @@id([ownerId, contextKey])
+}
+model ShareGrant {
+  id String @id @default(uuid())
+  ownerId String
+  viewerId String
+  scope String @default("records")
+  revokedAt DateTime?
+  @@unique([ownerId, viewerId])
+  @@index([viewerId, revokedAt])
+}
+model Comment {
+  id String @id @default(uuid())
+  ownerId String
+  taskId String
+  authorId String
+  rootId String?
+  replyToId String?
+  body String
+  clientMutationId String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+  @@unique([authorId, clientMutationId])
+  @@index([ownerId, taskId, createdAt])
+}
+model ImportReceipt {
+  id String @id @default(uuid())
+  ownerId String
+  clientImportId String
+  documentId String
+  createdAt DateTime @default(now())
+  @@unique([ownerId, clientImportId])
+}
+model DailyPlanIndex {
+  ownerId String
+  folderId String
+  templateId String
+  recordDate String
+  documentId String @unique
+  @@id([ownerId, templateId, recordDate])
+}
+model DocumentMutation {
+  documentId String
+  clientMutationId String
+  ownerId String
+  version Int
+  contentHash String
+  createdAt DateTime @default(now())
+  @@id([documentId, clientMutationId])
+}

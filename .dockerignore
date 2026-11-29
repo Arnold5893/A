@@ -1,0 +1,10 @@
+node_modules
+.git
+.cache
+.local
+.env
+release
+dist
+apps/desktop/out
+docs/screenshots
+test-results

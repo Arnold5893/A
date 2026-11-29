@@ -1,0 +1,32 @@
+import { _electron as electron, expect } from '@playwright/test';
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+const profile=resolve('.local/record-layout-'+randomUUID());
+const launch=()=>electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:profile}});
+let app=await launch();
+try{
+ let page=await app.firstWindow();
+ await page.getByRole('button',{name:'总记录',exact:true}).first().click();
+ await expect(page.locator('.record-table tbody tr')).toHaveCount(3);
+ const before=await page.locator('.title-cell').evaluateAll(elements=>elements.map(e=>e.dataset.taskId));
+ const rows=page.locator('.record-table tbody tr');
+ await rows.last().locator('.row-drag').dragTo(rows.first());
+ await expect.poll(()=>page.locator('.title-cell').first().getAttribute('data-task-id')).toBe(before.at(-1));
+ const handle=await rows.first().locator('.row-height-handle').first().boundingBox();
+ if(!handle)throw new Error('Missing row resize handle');
+ await page.mouse.move(handle.x+10,handle.y+2);await page.mouse.down();await page.mouse.move(handle.x+10,handle.y+30,{steps:8});await page.mouse.up();
+ const height=await rows.first().evaluate(e=>e.getBoundingClientRect().height);
+ if(height<65)throw new Error('Row height did not change');
+ const resizer=page.locator('.column-resizer').first();const box=await resizer.boundingBox();
+ if(!box)throw new Error('Missing column resizer');
+ await page.mouse.move(box.x+2,box.y+10);await page.mouse.down();await page.mouse.move(box.x+50,box.y+10,{steps:8});await page.mouse.up();
+ await page.waitForTimeout(500);
+ const width=await page.locator('.record-table th').first().evaluate(e=>e.getBoundingClientRect().width);
+ await app.close();app=await launch();page=await app.firstWindow();
+ await page.getByRole('button',{name:'总记录',exact:true}).first().click();
+ await expect.poll(()=>page.locator('.title-cell').first().getAttribute('data-task-id')).toBe(before.at(-1));
+ const restoredHeight=await page.locator('.record-table tbody tr').first().evaluate(e=>e.getBoundingClientRect().height);
+ const restoredWidth=await page.locator('.record-table th').first().evaluate(e=>e.getBoundingClientRect().width);
+ if(Math.abs(restoredHeight-height)>2||Math.abs(restoredWidth-width)>2)throw new Error('Size preferences were not restored');
+ console.log('PASS: real row drag, height resize, column width resize; manual row order and sizes retained after restart');
+}finally{await app.close()}
