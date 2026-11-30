@@ -3,7 +3,7 @@ import { openEmailLogin } from './auth';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { hostname, cpus, totalmem, platform, release } from 'node:os';
+import { cpus, totalmem, platform, release } from 'node:os';
 test('1000 文档 / 10000 事项 / 50000 分段的真实桌面分页样本',async()=>{
  test.setTimeout(120000);
  process.env.DATABASE_URL='postgresql://daylight:daylight_local@localhost:5432/daylight_test';
@@ -22,7 +22,7 @@ test('1000 文档 / 10000 事项 / 50000 分段的真实桌面分页样本',asyn
  const renderStart=performance.now();await page.getByRole('button',{name:'总记录',exact:true}).click();await expect(page.locator('.record-table tbody tr')).toHaveCount(100,{timeout:20000});const recordRenderMs=performance.now()-renderStart;
  const editStart=performance.now();const first=page.locator('.title-cell input').first();await first.fill('编辑响应样本');await first.press('Tab');await expect(page.locator('.title-cell input').first()).toHaveValue('编辑响应样本');const editMs=performance.now()-editStart;
  const memory=await app.evaluate(({app})=>app.getAppMetrics().map(p=>({type:p.type,workingSetKiB:p.memory.workingSetSize,privateKiB:p.memory.privateBytes??null})));
- await mkdir('docs',{recursive:true});await writeFile('docs/PERFORMANCE.json',JSON.stringify({measuredAt:new Date().toISOString(),machine:{hostname:hostname(),os:`${platform()} ${release()}`,cpu:cpus()[0]?.model,ramGiB:Math.round(totalmem()/1024**3)},dataset:{documents:1000,tasks:10000,timeEntries:50000},executable:process.env.A_TEST_EXECUTABLE?'packaged':'development',coldStartMs,firstPageMs,recordRenderMs,editMs,memory,note:'编辑响应包含自动化驱动耗时；内存为此时采样，非长期稳定值。'},null,2));
+ await mkdir('docs',{recursive:true});await writeFile('docs/PERFORMANCE.json',JSON.stringify({measuredAt:new Date().toISOString(),machine:{os:`${platform()} ${release()}`,cpu:cpus()[0]?.model,ramGiB:Math.round(totalmem()/1024**3)},dataset:{documents:1000,tasks:10000,timeEntries:50000},executable:process.env.A_TEST_EXECUTABLE?'packaged':'development',coldStartMs,firstPageMs,recordRenderMs,editMs,memory,note:'编辑响应包含自动化驱动耗时；内存为此时采样，非长期稳定值。'},null,2));
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1366,768));await page.screenshot({path:'docs/screenshots/records-1366.png'});
  }finally{await app.close();await db.$disconnect();}
 });

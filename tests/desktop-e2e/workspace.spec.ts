@@ -21,7 +21,7 @@ test('Electron 本地界面：注册 → 今天 → 日历 → 总记录 → 双
   try{
    await page.getByRole('button',{name:'共享',exact:true}).click();await page.getByLabel('朋友的注册邮箱').fill(friendEmail);await page.getByRole('button',{name:'添加',exact:true}).click();await expect(page.getByText(friendEmail,{exact:true})).toBeVisible();await page.getByRole('dialog').getByLabel('关闭',{exact:true}).click();
    await fp.reload();await fp.getByRole('button',{name:'验收用户 的总记录',exact:true}).click();await expect(fp.getByRole('table')).toBeVisible();await fp.getByRole('button',{name:'打开',exact:true}).first().click({force:true});await fp.getByRole('textbox',{name:'评论内容'}).fill('收到这条记录');await fp.getByRole('button',{name:'发送',exact:true}).click();await expect(fp.getByText('收到这条记录',{exact:true})).toBeVisible();
-   await page.getByRole('button',{name:'共享',exact:true}).click();await page.getByRole('button',{name:'撤销',exact:true}).click();await expect(page.getByText(friendEmail,{exact:true})).toHaveCount(0);
+   await page.getByRole('button',{name:'共享',exact:true}).click();const sharing=page.getByRole('dialog',{name:'共享总记录',exact:true});await expect(sharing).toBeVisible();await sharing.getByRole('button',{name:'撤销',exact:true}).click();await expect(page.getByText(friendEmail,{exact:true})).toHaveCount(0);
   }finally{await friend.close();}
   await page.getByRole('dialog').getByLabel('关闭',{exact:true}).click();
   const fixtureDir=resolve('.local/import-fixtures');await mkdir(fixtureDir,{recursive:true});

@@ -102,7 +102,15 @@ export async function saveDocument(ownerId: string, id: string, content: unknown
     }
     const changed = await tx.document.updateMany({ where: { nodeId: id, version: expectedVersion }, data: { version: { increment: 1 } } });
     if (!changed.count) fail('VERSION_CONFLICT', '文档已在另一窗口修改。草稿已保留，请重新载入后处理。', 409);
+    const previousHabitRefs=await tx.documentTask.findMany({where:{documentId:id,task:{habitId:{not:null}}},select:{taskId:true}});
     await syncReferences(tx, ownerId, id, clean);
+    const currentRefs=new Set((await tx.documentTask.findMany({where:{documentId:id},select:{taskId:true}})).map(ref=>ref.taskId));
+    const contextKey=`document-habit-exclusions:${id}`;
+    const priorExclusions=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey}}});
+    const excluded=new Set(((priorExclusions?.settings as {taskIds?:string[]}|undefined)?.taskIds??[]));
+    for(const ref of previousHabitRefs)if(!currentRefs.has(ref.taskId))excluded.add(ref.taskId);
+    for(const taskId of currentRefs)excluded.delete(taskId);
+    if(excluded.size||priorExclusions)await tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey}},create:{ownerId,contextKey,settings:{taskIds:[...excluded]}},update:{settings:{taskIds:[...excluded]}}});
     if (clientMutationId) await tx.documentMutation.create({ data: { documentId: id, ownerId, clientMutationId, version: expectedVersion + 1, contentHash } });
     return getDocumentIn(tx,ownerId,id);
   });

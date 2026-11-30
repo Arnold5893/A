@@ -15,14 +15,14 @@ export interface TaskDTO {
   linkedDocumentId?: string | null; customValues: Record<string, Json>; version: number; directCalendar?: boolean; directRecords?: boolean; entries?: TimeEntryDTO[];
 }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
-export interface TodayDTO { documentId:string|null;reason:'deleted'|null }
+export interface TodayDTO { documentId:string|null;reason:'deleted'|'missing'|null;restoreNodeIds:string[] }
 export interface DocumentDTO { nodeId: string; templateOriginId?: string | null; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
 export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; tags: string[] }
 export interface TemplateDTO { id: string; name: string }
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
-export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; templates: TemplateDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
+export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; templates: TemplateDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null; dailyTemplateId?:string|null }; sharedWithMe: { ownerId: string; name: string }[] }
 export const taskPatch = z.object({
   expectedVersion: z.number().int().positive(), title: z.string().max(10000).optional(), recordDate: recordDate.nullable().optional(),
   completed: z.boolean().nullable().optional(), estimatedMinutes: z.number().nonnegative().nullable().optional(), estimatedRaw: z.string().max(200).nullable().optional(),

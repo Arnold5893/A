@@ -1,0 +1,23 @@
+import type { TaskDTO } from '../../../../../packages/contracts/index.js';
+import { ExternalLink } from 'lucide-react';
+import { api, patchTask, useApp, useAction, invalidate, publishTask } from '../lib/api';
+import { DatePicker } from './ui';
+import { LiveInput } from './LiveInput';
+export const taskColumns=[['recordDate','日期',140],['title','计划 / 事项',270],['estimatedMinutes','计划时长',125],['actualSeconds','实际时长',125],['completed','完成',80],['progressPercent','进度',90],['tags','标签',140],['reflection','反思与记录',240],['linkedDocumentLabel','关联资料',170]]as const;
+export function EditCell({value,onSave,placeholder='',type='text',readOnly=false,onEnter,min,max,label}:{value:string|number|null;onSave:(v:string)=>Promise<unknown>;placeholder?:string;type?:string;readOnly?:boolean;onEnter?:(value:string)=>Promise<unknown>;min?:number;max?:number;label?:string}){const {notify}=useApp();return<LiveInput aria-label={label} className="cell-input" value={value} onSave={onSave} onError={e=>notify(e.message)} placeholder={placeholder} type={type} readOnly={readOnly} min={min} max={max} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){e.preventDefault();(e.target as HTMLInputElement).blur();if(onEnter)void onEnter((e.target as HTMLInputElement).value).catch(e=>notify(e.message));}}}/>;}
+export function TaskPropertyCell({task:t,property:key,sharedOwner,onEnter,comments=false,showOpen=true}:{task:TaskDTO;property:typeof taskColumns[number][0];sharedOwner?:string;onEnter?:(value:string)=>Promise<unknown>;comments?:boolean;showOpen?:boolean}){
+ const {bootstrap,nodes,openTask}=useApp();const {run}=useAction();const update=(task:TaskDTO,patch:Record<string,unknown>)=>patchTask(task,patch);
+   if(key==='completed')return<input type="checkbox" aria-label={`完成 ${t.title}`} checked={t.completed===true} disabled={!!sharedOwner} onChange={()=>void run(()=>update(t,{completed:!t.completed}))}/>;
+  if(key==='recordDate')return<DatePicker value={t.recordDate} zone={bootstrap.user.timezone} placeholder="" disabled={!!sharedOwner} onChange={v=>void run(()=>update(t,{recordDate:v}))}/>;
+  if(key==='title')return<div className="title-cell" data-task-id={t.id}><EditCell label={taskColumns.find(column=>column[0]===key)?.[1]} value={t.title} readOnly={!!sharedOwner} onEnter={sharedOwner?undefined:onEnter} onSave={v=>update(t,{title:v})}/>{showOpen&&<button className="row-open" onClick={()=>openTask(t,comments,sharedOwner)}><ExternalLink size={12}/>打开</button>}</div>;
+  if(key==='actualSeconds')return t.timeEntryCount>1?<button className="cell-duration" onClick={()=>openTask(t,comments,sharedOwner)}>{Math.round(t.actualSeconds/60)} 分钟 · {t.timeEntryCount} 段</button>:<EditCell label={taskColumns.find(column=>column[0]===key)?.[1]} value={t.hasRecordedTime?(t.unparsedTimeEntryCount?t.entries?.[0]?.rawText??'':t.actualSeconds/60):null} readOnly={!!sharedOwner} onSave={async v=>{const result=await api<TaskDTO>('manualDuration',{id:t.id,value:v});publishTask(result);invalidate();}}/>;
+  if(key==='tags')return sharedOwner?<div className="tags">{t.tags.map(tag=><span className="tag" key={tag.id}>{tag.name}</span>)}</div>:<EditCell label={taskColumns.find(column=>column[0]===key)?.[1]} value={t.tags.map(tag=>tag.name).join(', ')} onSave={v=>update(t,{tags:v.split(/[,，]/).map(s=>s.trim()).filter(Boolean)})}/>;
+  if(key==='linkedDocumentLabel')return sharedOwner?<span className="relation-label">{t.linkedDocumentLabel}</span>:<select aria-label="关联资料" value={t.linkedDocumentId??''} onChange={e=>void run(()=>update(t,{linkedDocumentId:e.target.value||null}))}><option value=""/>{nodes.filter(n=>n.kind==='document'&&!n.deletedAt).map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select>;
+  if(key==='estimatedMinutes')return<EditCell label={taskColumns.find(column=>column[0]===key)?.[1]} value={t.estimatedRaw??t.estimatedMinutes} readOnly={!!sharedOwner} onSave={v=>update(t,{estimatedMinutes:v.trim()&&Number.isFinite(Number(v))?Number(v):null,estimatedRaw:v.trim()&&!Number.isFinite(Number(v))?v:null})}/>;
+  if(key==='progressPercent'){
+   // 后端校验是 0-100，负数会返回 400；这里在输入层直接夹紧，避免提交非法值
+   const clamp=(v:string)=>{if(v==='')return null;const n=Number(v);return Number.isFinite(n)?Math.min(100,Math.max(0,n)):null;};
+   return<EditCell label={taskColumns.find(column=>column[0]===key)?.[1]} value={t.progressPercent} type="number" min={0} max={100} readOnly={!!sharedOwner} onSave={v=>update(t,{progressPercent:clamp(v)})}/>;
+  }
+  return<EditCell label={taskColumns.find(column=>column[0]===key)?.[1]} value={t[key]as string|number|null} readOnly={!!sharedOwner} onSave={v=>update(t,{[key]:v||null})}/>;
+}

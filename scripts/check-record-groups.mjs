@@ -16,15 +16,15 @@ try{
  await second.locator('.task-title').last().press('Tab');
  await expect(second.locator('.task-title')).toHaveCount(1);
  await expect(page.locator('.record-group').first().locator('.task-title')).toHaveCount(3);
- await second.getByLabel('切换待办或表格',{exact:true}).click({force:true});
+ await second.getByRole('button',{name:'切换为表格',exact:true}).click();
  await expect(second).toHaveClass(/as-table/);
  await second.getByRole('button',{name:'在右侧新增列',exact:true}).click();
  await page.getByRole('button',{name:'标签',exact:true}).click();
  await expect(second.getByLabel('标签',{exact:true})).toHaveCount(1);
  await second.getByLabel('标签',{exact:true}).fill('真实标签');
- await second.getByRole('button',{name:'新增行（插入到顶部）',exact:true}).click();
+ await second.getByRole('button',{name:'在下方新增行',exact:true}).click();
  await expect(second.locator('.task-title')).toHaveCount(2);
- await second.locator('.task-title').last().press('Enter');
+ await second.locator('.group-task-table tbody tr').last().locator('.title-cell input').press('Enter');
  await expect(second.locator('.task-title')).toHaveCount(1);
  await expect(page.locator('.record-group').first().locator('.task-title')).toHaveCount(3);
  console.log('PASS: independent groups, no duplicate tasks on table toggle, typed table column and edge row, empty task Enter returns to prose');

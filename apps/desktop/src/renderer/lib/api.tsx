@@ -32,7 +32,7 @@ export async function patchTask(task:TaskDTO,patch:Record<string,unknown>){
  taskWrites.set(task.id,operation);
  try{return await operation;}finally{if(taskWrites.get(task.id)===operation)taskWrites.delete(task.id);}
 }
-function publishTask(task:TaskDTO){
+export function publishTask(task:TaskDTO){
  queryClient.setQueryData(['task',task.id],task);
  const update=(value:unknown):unknown=>{
    if(Array.isArray(value))return value.map(item=>item&&typeof item==='object'&&'id'in item&&item.id===task.id?task:item);

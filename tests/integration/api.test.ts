@@ -1,4 +1,5 @@
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { today } from '../../packages/date/index.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { BootstrapDTO, DocumentDTO, TaskDTO } from '../../packages/contracts/index.js';
@@ -85,44 +86,44 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.documentId)?.title).toBe('我的今日计划');
   await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'date',prefixText:''});
  });
- it('Today 没有上次打开的文档时等待选择，明确创建才替换已删除的每日实例',async()=>{
-  await request('PUT','/view-preferences/today-content',{mode:'daily'});
-  const opened=await request<{documentId:string}>('POST','/today/resolve',{date:'2099-12-20'});expect(opened.status).toBe(200);
-  await request('DELETE',`/nodes/${opened.data.documentId}`);
+ it('Today 固定每日入口：旧内容偏好无效，当天并发唯一，其他日期空态且不补历史',async()=>{
+  const date=today('Asia/Shanghai');
+  await request('PUT','/view-preferences/today-content',{mode:'none'});
+  const opened=await Promise.all([1,2,3].map(()=>request<{documentId:string}>('POST','/today/resolve',{date})));
+  expect(opened.every(r=>r.status===200)).toBe(true);expect(new Set(opened.map(r=>r.data.documentId)).size).toBe(1);expect(opened[0].data.documentId).toBeTruthy();
   const count=(await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.length;
-  expect((await request('POST','/today/resolve',{date:'2099-12-20'})).data).toMatchObject({documentId:null,reason:'deleted'});
-  expect((await request('POST','/today/resolve',{date:'2099-12-21'})).data).toMatchObject({documentId:null});
+  expect((await request('POST','/today/resolve',{date:'2088-05-02'})).data).toMatchObject({documentId:null,reason:'missing'});
   expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.length).toBe(count);
-  const concurrent=await Promise.all([1,2,3].map(()=>request<{documentId:string}>('POST','/today/resolve',{date:'2099-12-20',createIfDeleted:true})));expect(new Set(concurrent.map(r=>r.data.documentId)).size).toBe(1);const recreated=concurrent[0];
-  expect(recreated.status,JSON.stringify(recreated.error)).toBe(200);expect(recreated.data.documentId).not.toBe(opened.data.documentId);
-  expect((await request('POST','/today/resolve',{date:'2099-12-20'})).data).toMatchObject({documentId:recreated.data.documentId});
-  expect((await request('GET',`/documents/${opened.data.documentId}`)).status).toBe(404);
+  const created=await request<{documentId:string}>('POST','/today/resolve',{date:'2088-05-02',create:true});expect(created.status).toBe(200);
+  expect((await request('POST','/today/resolve',{date:'2088-05-02'})).data).toMatchObject({documentId:created.data.documentId});
  });
- it('Today 上一篇仅来自实际打开历史，跨文件夹且跳过已删除文档，回退后持续记住',async()=>{
-  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'Today 历史测试'})).data;
-  const make=async(title:string)=>(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:folder.id,title})).data.id;
-  const a=await make('真正的上一篇'),b=await make('后来已删除的上一篇'),c=await make('当前文档');await make('文件夹里最新但未在 Today 打开的文档');
-  for(const id of [a,b,c]){await request('PUT','/view-preferences/today-content',{mode:'document',id});expect((await request('POST','/today/resolve',{date:'2099-12-22'})).data).toMatchObject({documentId:id});}
-  await request('DELETE',`/nodes/${b}`);await request('DELETE',`/nodes/${c}`);
-  expect((await request('POST','/today/resolve',{date:'2099-12-22'})).data).toMatchObject({documentId:a});
-  const preference=(await request<{settings:{mode:string;id:string}}>('GET','/view-preferences/today-content')).data;
-  expect(preference.settings).toEqual({mode:'document',id:a});
-  expect((await request('POST','/today/resolve',{date:'2099-12-23'})).data).toMatchObject({documentId:a});
-  await request('POST',`/nodes/${c}/restore`,{});expect((await request('POST','/today/resolve',{date:'2099-12-23'})).data).toMatchObject({documentId:a});
-  await request('DELETE',`/nodes/${a}`);await request('POST',`/nodes/${a}/permanently-delete`,{confirm:true});
-  const next=await request<{documentId:string|null}>('POST','/today/resolve',{date:'2099-12-23'});expect(next.status).toBe(200);expect(next.data.documentId).not.toBe(a);expect(next.data.documentId).not.toBe(b);expect(next.data.documentId).not.toBe(c);
+ it('Today 删除后等待恢复或明确重建，永久删除后也不自动创建',async()=>{
+  const date=today('Asia/Shanghai');const original=(await request<{documentId:string}>('POST','/today/resolve',{date})).data.documentId;
+  await request('DELETE',`/nodes/${original}`);
+  expect((await request('POST','/today/resolve',{date})).data).toMatchObject({documentId:null,reason:'deleted',restoreNodeIds:[original]});
+  await request('POST',`/nodes/${original}/restore`,{});
+  expect((await request('POST','/today/resolve',{date})).data).toMatchObject({documentId:original});
+  await request('DELETE',`/nodes/${original}`);await request('POST',`/nodes/${original}/permanently-delete`,{confirm:true});
+  expect((await request('POST','/today/resolve',{date})).data).toMatchObject({documentId:null,reason:'deleted',restoreNodeIds:[]});
+  const made=await Promise.all([1,2,3].map(()=>request<{documentId:string}>('POST','/today/resolve',{date,create:true})));
+  expect(made.every(r=>r.status===200)).toBe(true);expect(new Set(made.map(r=>r.data.documentId)).size).toBe(1);expect(made[0].data.documentId).not.toBe(original);
  });
- it('Today 当前文档随父文件夹回收而回退，移走的文档不受原文件夹删除影响',async()=>{
-  const f=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'Today 父文件夹'})).data.id;
-  const other=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'Today 其他文件夹'})).data.id;
-  const a=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:other,title:'跨文件夹上一篇'})).data.id;
-  const b=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:f,title:'随父文件夹回收'})).data.id;
-  for(const id of [a,b]){await request('PUT','/view-preferences/today-content',{mode:'document',id});await request('POST','/today/resolve',{date:'2099-12-24'});}
-  await request('DELETE',`/nodes/${f}`);expect((await request('POST','/today/resolve',{date:'2099-12-24'})).data).toMatchObject({documentId:a});
-  await request('POST',`/nodes/${f}/restore`,{});expect((await request('POST','/today/resolve',{date:'2099-12-24'})).data).toMatchObject({documentId:a});
-  await request('PUT','/view-preferences/today-content',{mode:'document',id:b});await request('POST','/today/resolve',{date:'2099-12-24'});
-  await request('PATCH',`/nodes/${b}`,{parentId:other});await request('DELETE',`/nodes/${f}`);
-  expect((await request('POST','/today/resolve',{date:'2099-12-24'})).data).toMatchObject({documentId:b});
+ it('Today 使用设置中的模板和目录，祖先恢复及移动后的索引保持有效',async()=>{
+  const bootstrap=(await request<BootstrapDTO>('GET','/bootstrap')).data;
+  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'新的每日目录'})).data.id;
+  const other=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'移动目的地'})).data.id;
+  const template=bootstrap.templates.find(t=>t.name==='普通文档')!;
+  await request('PATCH','/settings',{dailyPlanFolderId:folder});await request('PUT','/view-preferences/daily-default-template',{templateId:template.id});
+  const date='2088-05-03',id=(await request<{documentId:string}>('POST','/today/resolve',{date,create:true})).data.documentId;
+  const doc=(await request<{templateOriginId:string}>('GET',`/documents/${id}`)).data;
+  expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===id)?.parentId).toBe(folder);expect(doc.templateOriginId).toBe(template.id);
+  await request('DELETE',`/nodes/${folder}`);
+  expect((await request('POST','/today/resolve',{date})).data).toMatchObject({documentId:null,reason:'deleted',restoreNodeIds:[folder]});
+  await request('POST',`/nodes/${folder}/restore`,{});await request('PATCH',`/nodes/${id}`,{parentId:other});
+  await request('DELETE',`/nodes/${folder}`);await request('POST',`/nodes/${folder}/permanently-delete`,{confirm:true});
+  expect((await request('POST','/today/resolve',{date})).data).toMatchObject({documentId:id});
+  await request('PATCH','/settings',{dailyPlanFolderId:bootstrap.settings.dailyPlanFolderId});
+  await request('PUT','/view-preferences/daily-default-template',{templateId:bootstrap.templates.find(t=>t.name==='Daily Plan')!.id});
  });
  it('文件夹递归连接既有和未来普通待办，文件覆盖、关闭与移动保留身份及用时',async()=>{
   const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'连接范围'})).data.id;
@@ -188,6 +189,24 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   expect((await request('POST',`/nodes/${folder.id}/permanently-delete`,{confirm:true})).status).toBe(200);
   expect((await request('GET',`/documents/${node.id}`)).status).toBe(404);
   expect((await request('GET',`/tasks/${taskId}`)).status).toBe(200);
+ });
+
+ it('每日计划删除当前习惯引用不抹掉事项或其他来源，补齐不反复添加，撤销恢复同一身份',async()=>{
+  const id=(await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2088-06-01'})).data.documentId;
+  const original=(await request<import('../../packages/contracts/index.js').DocumentDTO>('GET',`/documents/${id}`)).data;const task=original.tasks.find(t=>t.habitId)!;
+  await request('POST',`/tasks/${task.id}/time-entries`,{durationSeconds:600});
+  const content=structuredClone(original.content);const remove=(node:typeof content)=>{node.content=node.content?.filter(child=>child.type!=='taskReference'||child.attrs?.taskId!==task.id);node.content?.forEach(remove);};remove(content);
+  await request('PUT',`/documents/${id}/content`,{content,schemaVersion:1,expectedVersion:original.version,clientMutationId:randomUUID()});
+  await request('POST',`/documents/${id}/habits/ensure`,{});await request('POST','/daily-plans/ensure',{date:'2088-06-01'});
+  const removed=(await request<import('../../packages/contracts/index.js').DocumentDTO>('GET',`/documents/${id}`)).data;expect(removed.tasks.some(t=>t.id===task.id)).toBe(false);
+  expect((await request<TaskDTO>('GET',`/tasks/${task.id}`)).data.actualSeconds).toBe(600);
+  await request('PUT',`/documents/${id}/content`,{content:original.content,schemaVersion:1,expectedVersion:removed.version,clientMutationId:randomUUID()});
+  const restored=(await request<import('../../packages/contracts/index.js').DocumentDTO>('GET',`/documents/${id}`)).data;expect(restored.tasks.find(t=>t.id===task.id)?.actualSeconds).toBe(600);
+ });
+
+ it('限流返回真实429，不被包装成500，默认限制保留',async()=>{
+  const {buildServer}=await import('../../apps/api/src/server.js');const limited=await buildServer({rateLimitMax:2});await limited.ready();
+  try{expect((await limited.inject({method:'GET',url:'/api/health'})).statusCode).toBe(200);expect((await limited.inject({method:'GET',url:'/api/health'})).statusCode).toBe(200);const response=await limited.inject({method:'GET',url:'/api/health'});expect(response.statusCode).toBe(429);expect(response.json().error.code).toBe('RATE_LIMITED');}finally{await limited.close();}
  });
 
 });

@@ -12,7 +12,9 @@ export async function permanentlyDeleteNode(ownerId:string,id:string){
    // Remove only these document sources. Shared tasks and their time entries are retained.
    await tx.documentMutation.deleteMany({where:{ownerId,documentId:{in:ids}}});
    await tx.importReceipt.deleteMany({where:{ownerId,documentId:{in:ids}}});
-   await tx.dailyPlanIndex.deleteMany({where:{ownerId,OR:[{documentId:{in:ids}},{folderId:{in:ids}}]}});
+   const plans=await tx.dailyPlanIndex.findMany({where:{ownerId,documentId:{in:ids}}});
+   for(const plan of plans){const contextKey=`daily-deleted:${plan.templateId}:${plan.recordDate}`;await tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey}},create:{ownerId,contextKey,settings:{deleted:true}},update:{settings:{deleted:true}}});}
+   await tx.dailyPlanIndex.deleteMany({where:{ownerId,documentId:{in:ids}}});
    await tx.task.updateMany({where:{ownerId,linkedDocumentId:{in:ids}},data:{linkedDocumentId:null}});
    await tx.userSetting.updateMany({where:{ownerId,dailyPlanFolderId:{in:ids}},data:{dailyPlanFolderId:null}});
    for(const nodeId of ids.reverse())await tx.node.delete({where:{id:nodeId}});

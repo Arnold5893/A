@@ -35,6 +35,8 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
     await syncReferences(tx, ownerId, documentId, content); await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
     doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId }, include: { groups: true } }); group = doc.groups[0];
   }
+  const exclusion=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:`document-habit-exclusions:${documentId}`}}});
+  const excluded=new Set((exclusion?.settings as {taskIds?:string[]}|undefined)?.taskIds??[]);
   for (const habit of habits) {
     const key = { ownerId, habitId: habit.id, recordDate: planDate! };
     let occurrence = await tx.habitOccurrence.findUnique({ where: { ownerId_habitId_recordDate: key } });
@@ -44,6 +46,7 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
       occurrence = await tx.habitOccurrence.create({ data: { ...key, taskId: task.id } });
       for (const name of habit.tags as string[]) { const tag = await tx.tag.upsert({ where: { ownerId_name: { ownerId, name } }, create: { ownerId, name }, update: {} }); await tx.taskTag.create({ data: { taskId: task.id, tagId: tag.id } }); }
     }
+    if(occurrence.taskId&&excluded.has(occurrence.taskId))continue;
     if (occurrence.taskId && !(await tx.documentTask.findUnique({ where: { documentId_taskId: { documentId, taskId: occurrence.taskId } } }))) await insertReference(tx, ownerId, documentId, group.id, occurrence.taskId);
   }
 }
@@ -59,7 +62,7 @@ export async function ensureDailyIn(tx:Tx,ownerId:string,date:string,folderId?:s
   const folderSettings=await tx.folderSetting.findUniqueOrThrow({where:{nodeId:folder}});
   const defaultPreference=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:'daily-default-template'}}});const defaultId=(defaultPreference?.settings as {templateId?:string}|undefined)?.templateId;
   const template=requestedTemplateId||defaultId?await tx.template.findFirst({where:{id:requestedTemplateId??defaultId,ownerId}}):await tx.template.findFirst({where:{ownerId,name:'Daily Plan'}});
-  if(!template)fail('NO_TEMPLATE','每日模板不可用，请重新选择 Today 内容',404);
+  if(!template)fail('NO_TEMPLATE','每日模板不可用，请在设置中选择每日模板',404);
   const key={ownerId,templateId:template.id,recordDate:date};
   let index=await tx.dailyPlanIndex.findUnique({where:{ownerId_templateId_recordDate:key}});
   if(index&&replaceDeleted&&!(await activeNodeIds(tx,ownerId)).has(index.documentId)){await tx.dailyPlanIndex.delete({where:{ownerId_templateId_recordDate:key}});index=null;}
