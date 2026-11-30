@@ -22,7 +22,7 @@ try{
  await page.getByRole('button',{name:'标签',exact:true}).click();
  await expect(second.getByLabel('标签',{exact:true})).toHaveCount(1);
  await second.getByLabel('标签',{exact:true}).fill('真实标签');
- await second.getByRole('button',{name:'在下方新增行',exact:true}).click();
+ await second.getByRole('button',{name:'新增行（插入到顶部）',exact:true}).click();
  await expect(second.locator('.task-title')).toHaveCount(2);
  await second.locator('.task-title').last().press('Enter');
  await expect(second.locator('.task-title')).toHaveCount(1);

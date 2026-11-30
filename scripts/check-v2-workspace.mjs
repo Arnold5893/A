@@ -17,7 +17,7 @@ try{
  await expect(page.getByLabel('事项名称')).toHaveCount(3);
  await page.getByRole('button',{name:'总记录',exact:true}).first().click();
  await expect(page.locator('.record-table tbody tr')).toHaveCount(3);
- await page.getByRole('button',{name:'在下方新增行',exact:true}).click();
+ await page.getByRole('button',{name:'新增行（插入到顶部）',exact:true}).click();
  await expect(page.locator('.record-table tbody tr')).toHaveCount(4);
  const newest=page.locator('.record-table .title-cell input').first();
  await newest.fill('表内新增且持续同步');

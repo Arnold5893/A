@@ -14,7 +14,9 @@ export async function stopChild(child){
 export function localServices({port=3001,databaseUrl=process.env.DATABASE_URL,launch,prepare=async()=>{},log=console.log,pollMs=1500}={}){
  const database=new URL(databaseUrl);let apiChild=null,dbChild=null,timer=null,pending=null,stopping=false;
  const ready=async()=>{try{return(await fetch(`http://127.0.0.1:${port}/api/ready`,{signal:AbortSignal.timeout(1200)})).ok;}catch{return false;}};
- const start=launch??(kind=>spawn(process.execPath,kind==='database'?['scripts/local-db.mjs']:['--import','tsx','--watch','--watch-preserve-output','apps/api/src/server.ts'],{stdio:kind==='database'?['inherit','inherit','inherit','ipc']:'inherit',windowsHide:true,env:{...process.env,PORT:String(port)}}));
+ // 只监视后端源码目录：.local/postgres.log 等运行时文件持续写入，
+ // 若监视整个项目会让 tsx watch 反复重启 API，导致就绪检测超时。
+ const start=launch??(kind=>spawn(process.execPath,kind==='database'?['scripts/local-db.mjs']:['--import','tsx','--watch','--watch-path=apps/api/src','--watch-preserve-output','apps/api/src/server.ts'],{stdio:kind==='database'?['inherit','inherit','inherit','ipc']:'inherit',windowsHide:true,env:{...process.env,PORT:String(port)}}));
  const alive=child=>child&&child.exitCode===null&&child.signalCode===null;
  const waitFor=async(check,child,label)=>{for(let i=0;i<100&&!stopping;i++){if(await check())return;if(child&&!alive(child))throw new Error(`${label}进程已退出`);await delay(200);}throw new Error(`${label}未就绪，请检查本地服务日志`);};
  const ensure=()=>{

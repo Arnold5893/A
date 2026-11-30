@@ -7,7 +7,7 @@ export class EdgeTableView extends TableView {
  constructor(node:Node,minWidth:number,view:EditorView,attributes?:Record<string,unknown>){
   super(node,minWidth,view,attributes);
   this.dom.classList.add('edge-table');
-  for(const [kind,label]of [['column','在右侧新增列'],['row','在下方新增行']]as const){
+  for(const [kind,label]of [['column','在右侧新增列'],['row','新增行（插入到顶部）']]as const){
    const button=document.createElement('button');button.type='button';button.className='table-edge table-edge-'+kind;button.textContent='＋';button.setAttribute('aria-label',label);button.dataset.tooltip=label;button.contentEditable='false';
    button.addEventListener('mousedown',event=>event.preventDefault());
    button.addEventListener('click',event=>{
