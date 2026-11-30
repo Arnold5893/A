@@ -45,7 +45,7 @@ function publishTask(task:TaskDTO){
  };
  for(const key of ['calendar','records','sharedRecords','document'])queryClient.setQueriesData({queryKey:[key]},update);
 }
-export type Route={kind:'today'|'calendar'|'records'|'analytics'|'trash'|'node'|'shared';id?:string};
+export type Route={kind:'today'|'calendar'|'records'|'analytics'|'habits'|'trash'|'node'|'shared';id?:string};
 export interface AppContextValue { bootstrap:BootstrapDTO; route:Route; navigate:(route:Route)=>void; openTask:(task:TaskDTO,comments?:boolean,sharedOwner?:string)=>void; notify:(message:string)=>void; refresh:()=>Promise<unknown>; nodes:TreeNode[]; }
 export const AppContext=createContext<AppContextValue|null>(null);
 export function useApp(){const ctx=useContext(AppContext);if(!ctx)throw new Error('App context unavailable');return ctx;}

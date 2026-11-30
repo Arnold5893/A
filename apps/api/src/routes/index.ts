@@ -48,7 +48,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const settings = await initialize(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
     const [nodes, habits, templates, fields, grants] = await Promise.all([
       db.node.findMany({ where: { ownerId }, include: { folder: true }, orderBy: { position: 'asc' } }),
-      db.habitDefinition.findMany({ where: { ownerId, deletedAt: null }, orderBy: { createdAt: 'asc' } }), db.template.findMany({ where: { ownerId }, select: { id: true, name: true } }),
+      db.habitDefinition.findMany({ where: { ownerId, deletedAt: null }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] }), db.template.findMany({ where: { ownerId }, select: { id: true, name: true } }),
       db.customField.findMany({ where: { ownerId, archivedAt: null } }), db.shareGrant.findMany({ where: { viewerId: ownerId, revokedAt: null } })
     ]);
     const owners = await db.user.findMany({ where: { id: { in: grants.map(g=>g.ownerId) } }, select: { id: true, name: true } });
@@ -78,11 +78,32 @@ export async function registerRoutes(app: FastifyInstance) {
   route('POST','/today/resolve',({ownerId,body})=>{const input=z.object({date:recordDate,createIfDeleted:z.boolean().optional()}).strict().parse(body);return resolveToday(ownerId,input.date,input.createIfDeleted);});
   route('POST','/daily-plans/ensure',({ownerId,body})=>{const input=z.object({date:recordDate,folderId:uuid.optional(),templateId:uuid.optional()}).strict().parse(body);return ensureDaily(ownerId,input.date,input.folderId,input.templateId);});
   route('POST','/documents/:id/habits/ensure',async ({ownerId,params})=>{await transact(ownerId,tx=>ensureHabitsIn(tx,ownerId,params.id));return getDocument(ownerId,params.id);});
-  route('GET','/habits',({ownerId})=>db.habitDefinition.findMany({where:{ownerId,deletedAt:null},orderBy:{createdAt:'asc'}}));
+  route('GET','/habits',({ownerId})=>db.habitDefinition.findMany({where:{ownerId,deletedAt:null},orderBy:[{position:'asc'},{createdAt:'asc'},{id:'asc'}]}));
   route('GET','/habit-occurrences',async({ownerId})=>{const items=await db.habitOccurrence.findMany({where:{ownerId,suppressed:true},orderBy:{recordDate:'desc'},take:200});const habits=await db.habitDefinition.findMany({where:{ownerId}});return items.map(i=>({...i,title:habits.find(h=>h.id===i.habitId)?.title??'习惯'}));});
   const habitInput=z.object({title:z.string().min(1).max(500),kind:z.enum(['check','duration']),targetMinutes:z.number().positive().nullable(),enabled:z.boolean(),activeFrom:recordDate,tags:z.array(z.string().max(100)).optional()});
-  route('POST','/habits',({ownerId,body})=>db.habitDefinition.create({data:{...habitInput.parse(body),ownerId}}));
-  route('PATCH','/habits/:id',async ({ownerId,params,body})=>{const input=habitInput.partial().extend({deleted:z.boolean().optional()}).strict().parse(body);const {deleted,...patch}=input;const r=await db.habitDefinition.updateMany({where:{id:params.id,ownerId},data:{...patch,...(deleted?{deletedAt:new Date()}: {})}});if(!r.count)fail('NOT_FOUND','习惯不存在',404);return {saved:true};});
+  route('POST','/habits',async ({ownerId,body})=>{const last=await db.habitDefinition.findFirst({where:{ownerId,deletedAt:null},orderBy:{position:'desc'},select:{position:true}});return db.habitDefinition.create({data:{...habitInput.parse(body),ownerId,position:(last?.position??-1)+1}});});
+  route('PATCH','/habits/:id',async ({ownerId,params,body})=>{
+    const input=habitInput.partial().extend({deleted:z.boolean().optional(),purge:z.boolean().optional()}).strict().parse(body);
+    const {deleted,purge,...patch}=input;
+    return transact(ownerId,async tx=>{
+      const habit=await tx.habitDefinition.findFirst({where:{id:params.id,ownerId,deletedAt:null}});
+      if(!habit)fail('NOT_FOUND','习惯不存在',404);
+      if(deleted){
+        await tx.habitDefinition.update({where:{id:habit.id},data:{deletedAt:new Date()}});
+        if(purge){
+          // purge：把该习惯产生的打卡记录一并移入回收站（软删除），保留可恢复性
+          const occurrences=await tx.habitOccurrence.findMany({where:{ownerId,habitId:habit.id},select:{taskId:true}});
+          const taskIds=occurrences.map(o=>o.taskId).filter((id):id is string => !!id);
+          if(taskIds.length)await tx.task.updateMany({where:{ownerId,id:{in:taskIds},deletedAt:null},data:{deletedAt:new Date()}});
+          await tx.habitOccurrence.deleteMany({where:{ownerId,habitId:habit.id}});
+        }
+      } else if(Object.keys(patch).length){
+        await tx.habitDefinition.update({where:{id:habit.id},data:patch});
+      }
+      return {saved:true};
+    });
+  });
+  route('POST','/habits/reorder',({ownerId,body})=>{const {order}=z.object({order:z.array(uuid).min(1).max(500)}).strict().parse(body);return transact(ownerId,async tx=>{const owned=await tx.habitDefinition.findMany({where:{ownerId,deletedAt:null},select:{id:true}});const ids=new Set(owned.map(h=>h.id));if(order.some(id=>!ids.has(id)))fail('NOT_FOUND','习惯不存在',404);const now=new Date();await Promise.all(order.map((id,i)=>tx.habitDefinition.update({where:{id},data:{position:i,updatedAt:now}})));return {saved:true};});});
   route('POST','/habit-occurrences/:id/suppress',({ownerId,params})=>suppressOccurrence(ownerId,params.id));
   route('POST','/habit-occurrences/:id/restore',({ownerId,params})=>suppressOccurrence(ownerId,params.id,true));
   route('GET','/tasks/:id',async ({ownerId,params})=>toDTO(db,await ownedTask(db,ownerId,params.id)));

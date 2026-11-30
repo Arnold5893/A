@@ -198,10 +198,13 @@ model HabitDefinition {
   enabled Boolean @default(true)
   activeFrom String
   tags Json @default("[]")
+  // 用户拖拽决定的显示顺序；相同值时回退到 createdAt, id，保证稳定排序
+  position Float @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
   @@index([ownerId, enabled])
+  @@index([ownerId, position])
 }
 model HabitOccurrence {
   id String @id @default(uuid())

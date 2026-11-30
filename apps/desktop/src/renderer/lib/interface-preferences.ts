@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, queryClient } from './api';
-export const shortcuts=['today','calendar','records','analytics'] as const;
+export const shortcuts=['today','calendar','records','analytics','habits'] as const;
 export type Shortcut=typeof shortcuts[number];
-export const shortcutLabels:Record<Shortcut,string>={today:'Today',calendar:'日历',records:'总记录',analytics:'数据面板'};
+export const shortcutLabels:Record<Shortcut,string>={today:'Today',calendar:'日历',records:'总记录',analytics:'数据面板',habits:'习惯'};
 export interface InterfacePreference {order:Shortcut[];hidden:Shortcut[]}
 export const defaultInterface:InterfacePreference={order:[...shortcuts],hidden:[]};
 export function useInterfacePreferences(){
