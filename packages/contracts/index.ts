@@ -4,7 +4,8 @@ export const id = z.string().uuid();
 export const recordDate = z.string().refine(v => { try { return dateOnly(v) === v; } catch { return false; } }, '日期格式应为 YYYY-MM-DD');
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export interface EditorNode { type: string; attrs?: Record<string, Json>; text?: string; marks?: { type: string; attrs?: Record<string, Json> }[]; content?: EditorNode[] }
-export interface TreeNode { id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; defaultTemplateId: string | null; templateEnabled: boolean;prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
+export interface NodeConnections {calendar:boolean;records:boolean;calendarOverride:boolean|null;recordsOverride:boolean|null}
+export interface TreeNode { connections?:NodeConnections; id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; defaultTemplateId: string | null; templateEnabled: boolean;prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
 export interface TimeEntryDTO { id: string; durationSeconds: number | null; rawText: string | null; note: string; startedAt: string | null; endedAt: string | null }
 export interface TaskDTO {
   id: string; title: string; recordDate: string | null; scheduledStart: string | null; scheduledEnd: string | null;
@@ -14,6 +15,7 @@ export interface TaskDTO {
   linkedDocumentId?: string | null; customValues: Record<string, Json>; version: number; directCalendar?: boolean; directRecords?: boolean; entries?: TimeEntryDTO[];
 }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
+export interface TodayDTO { documentId:string|null;reason:'deleted'|null }
 export interface DocumentDTO { nodeId: string; templateOriginId?: string | null; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
 export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; tags: string[] }
 export interface TemplateDTO { id: string; name: string }
@@ -43,6 +45,8 @@ export interface Bridge {
   exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
 }
 export const operations = {
+  nodeConnections:['PATCH','/nodes/:id/connections'],
+  resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
   documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
   folderSettings: ['PATCH', '/folders/:id/settings'], templates: ['GET', '/templates'], saveTemplate: ['POST', '/templates'], updateTemplate: ['PATCH', '/templates/:id'],

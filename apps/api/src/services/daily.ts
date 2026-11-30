@@ -3,7 +3,7 @@ import { transact, type Tx } from '../db/index.js';
 import { defaultDocumentName } from './filename-prefix.js';
 import { today } from '../../../../packages/date/index.js';
 import { createNodeIn, syncReferences } from './documents.js';
-import { emptyContent, fail, json, ownedNode } from './common.js';
+import { activeNodeIds, emptyContent, fail, json, ownedNode } from './common.js';
 import { insertReference } from './tasks.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
 export async function initialize(ownerId: string) {
@@ -49,7 +49,9 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
 }
 export async function ensureDaily(ownerId: string, date: string, folderId?: string, requestedTemplateId?:string) {
  await initialize(ownerId);
- return transact(ownerId,async tx=>{
+ return transact(ownerId,tx=>ensureDailyIn(tx,ownerId,date,folderId,requestedTemplateId));
+}
+export async function ensureDailyIn(tx:Tx,ownerId:string,date:string,folderId?:string,requestedTemplateId?:string,replaceDeleted=false){
   const setting=await tx.userSetting.findUniqueOrThrow({where:{ownerId}});
   const folder=folderId??setting.dailyPlanFolderId;
   if(!folder)fail('NO_FOLDER','请在设置中选择每日计划文件夹');
@@ -60,6 +62,7 @@ export async function ensureDaily(ownerId: string, date: string, folderId?: stri
   if(!template)fail('NO_TEMPLATE','每日模板不可用，请重新选择 Today 内容',404);
   const key={ownerId,templateId:template.id,recordDate:date};
   let index=await tx.dailyPlanIndex.findUnique({where:{ownerId_templateId_recordDate:key}});
+  if(index&&replaceDeleted&&!(await activeNodeIds(tx,ownerId)).has(index.documentId)){await tx.dailyPlanIndex.delete({where:{ownerId_templateId_recordDate:key}});index=null;}
   if(index){await ownedNode(tx,ownerId,index.documentId);}
   else{
    const title=defaultDocumentName(template.name,date,folderSettings);
@@ -68,7 +71,6 @@ export async function ensureDaily(ownerId: string, date: string, folderId?: stri
   }
   await ensureHabitsIn(tx,ownerId,index.documentId);
   return {documentId:index.documentId};
- });
 }
 export async function suppressOccurrence(ownerId: string, taskId: string, restore = false) {
   return transact(ownerId, async tx => {
@@ -80,6 +82,7 @@ export async function suppressOccurrence(ownerId: string, taskId: string, restor
 }
 export async function documentSettings(ownerId: string, id: string, input: { includeHabits?: boolean; calendarDefault?: boolean; recordsDefault?: boolean; groups?: { id: string; calendarEnabled?: boolean; recordsEnabled?: boolean }[] }) {
   return transact(ownerId, async tx => { await ownedNode(tx, ownerId, id); const { groups, ...patch } = input;
+    if(input.calendarDefault!==undefined||input.recordsDefault!==undefined){const rule={...(input.calendarDefault!==undefined?{calendar:input.calendarDefault}:{}),...(input.recordsDefault!==undefined?{records:input.recordsDefault}:{})};await tx.nodeConnection.upsert({where:{nodeId:id},create:{nodeId:id,...rule},update:rule});}
     await tx.document.update({ where: { nodeId: id }, data: { ...patch, version: { increment: 1 } } });
     for (const g of groups ?? []) { const { id: groupId, ...values } = g; if (!(await tx.recordGroup.updateMany({ where: { id: groupId, documentId: id }, data: values })).count) fail('BAD_GROUP', '参与组不属于该文档'); }
     if (input.includeHabits) await ensureHabitsIn(tx, ownerId, id); return { saved: true };

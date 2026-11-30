@@ -41,7 +41,7 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'命名测试'})).data;
   const create=()=>request<{id:string;title:string}>('POST','/nodes',{kind:'document',parentId:folder.id,useFolderTemplate:false});
   const first=(await create()).data;expect(first.title).toBe('未命名');
-  for(const [mode,expected] of [['date',/^\d{4}-\d{2}-\d{2} · 未命名$/],['custom',/^项目 · 未命名$/],['date-custom',/^\d{4}-\d{2}-\d{2} · 项目 · 未命名$/],['none',/^未命名$/]]as const){
+  for(const [mode,expected] of [['date',/^\d{4}-\d{2}-\d{2}$/],['custom',/^项目$/],['date-custom',/^\d{4}-\d{2}-\d{2} · 项目$/],['none',/^未命名$/]]as const){
    expect((await request('PATCH',`/folders/${folder.id}/settings`,{prefixMode:mode,prefixText:'项目'})).status).toBe(200);
    expect((await create()).data.title).toMatch(expected);
    const saved=(await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===folder.id)?.folder;
@@ -49,6 +49,131 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   }
   expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.id)?.title).toBe('未命名');
   expect((await request('POST','/nodes',{kind:'document',parentId:first.id})).error.code).toBe('NOT_FOLDER');
+ });
+ it('命名兜底、模板应用、显式标题与同名身份彼此独立',async()=>{
+  const b=(await request<BootstrapDTO>('GET','/bootstrap')).data;
+  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'命名关联测试'})).data;
+  const template=b.templates.find(t=>t.name==='Daily Plan')!;
+  await request('PATCH',`/folders/${folder.id}/settings`,{prefixMode:'date',templateEnabled:true,defaultTemplateId:template.id});
+  const create=()=>request<{id:string;title:string}>('POST','/nodes',{kind:'document',parentId:folder.id});
+  const a=(await create()).data,other=(await create()).data;
+  expect(a.title).toMatch(/^\d{4}-\d{2}-\d{2}$/);expect(other.title).toBe(a.title);expect(other.id).not.toBe(a.id);
+  const document=(await request<DocumentDTO>('GET',`/documents/${a.id}`)).data;
+  expect(document.templateOriginId).toBe(template.id);expect(document.groups.length).toBeGreaterThan(0);expect(document.planDate).toBeNull();
+  const explicit=(await request<{id:string;title:string}>('POST','/nodes',{kind:'document',parentId:folder.id,title:'我命名的 · 未命名'})).data;
+  expect(explicit.title).toBe('我命名的 · 未命名');
+  await request('PATCH',`/folders/${folder.id}/settings`,{prefixMode:'custom',prefixText:'   '});
+  expect((await create()).data.title).toBe('未命名');
+  await request('PATCH',`/folders/${folder.id}/settings`,{prefixMode:'custom',prefixText:'  项目  '});
+  expect((await create()).data.title).toBe('项目');
+  await request('PATCH',`/folders/${folder.id}/settings`,{prefixMode:'date-custom',prefixText:'   '});
+  expect((await create()).data.title).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  const nodes=(await request<BootstrapDTO>('GET','/bootstrap')).data.nodes;
+  expect(nodes.find(n=>n.id===a.id)?.title).toBe(a.title);expect(nodes.find(n=>n.id===explicit.id)?.title).toBe(explicit.title);
+  const imported=await request<{documentId:string}>('POST','/imports/documents',{clientImportId:randomUUID(),targetFolderId:folder.id,title:'导入原文件名',content:{type:'doc',content:[{type:'paragraph'}]},schemaVersion:1,sourceName:'导入原文件名.txt',sourceFormat:'txt',converterVersion:'1.0.0',warnings:[]});
+  expect(imported.status).toBe(200);expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===imported.data.documentId)?.title).toBe('导入原文件名');
+ });
+ it('Today 的真实模板名、每日索引和用户改名不受默认前缀变更影响',async()=>{
+  const b=(await request<BootstrapDTO>('GET','/bootstrap')).data;const folder=b.settings.dailyPlanFolderId!;
+  await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'date',prefixText:''});
+  const first=(await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2099-12-31'})).data;
+  const initial=(await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.documentId)!;
+  expect(initial.title).toBe('2099-12-31 · Daily Plan');
+  await request('PATCH',`/nodes/${first.documentId}`,{title:'我的今日计划'});
+  await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'custom',prefixText:'计划'});
+  expect((await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2099-12-31'})).data.documentId).toBe(first.documentId);
+  expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.documentId)?.title).toBe('我的今日计划');
+  await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'date',prefixText:''});
+ });
+ it('Today 没有上次打开的文档时等待选择，明确创建才替换已删除的每日实例',async()=>{
+  await request('PUT','/view-preferences/today-content',{mode:'daily'});
+  const opened=await request<{documentId:string}>('POST','/today/resolve',{date:'2099-12-20'});expect(opened.status).toBe(200);
+  await request('DELETE',`/nodes/${opened.data.documentId}`);
+  const count=(await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.length;
+  expect((await request('POST','/today/resolve',{date:'2099-12-20'})).data).toMatchObject({documentId:null,reason:'deleted'});
+  expect((await request('POST','/today/resolve',{date:'2099-12-21'})).data).toMatchObject({documentId:null});
+  expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.length).toBe(count);
+  const concurrent=await Promise.all([1,2,3].map(()=>request<{documentId:string}>('POST','/today/resolve',{date:'2099-12-20',createIfDeleted:true})));expect(new Set(concurrent.map(r=>r.data.documentId)).size).toBe(1);const recreated=concurrent[0];
+  expect(recreated.status,JSON.stringify(recreated.error)).toBe(200);expect(recreated.data.documentId).not.toBe(opened.data.documentId);
+  expect((await request('POST','/today/resolve',{date:'2099-12-20'})).data).toMatchObject({documentId:recreated.data.documentId});
+  expect((await request('GET',`/documents/${opened.data.documentId}`)).status).toBe(404);
+ });
+ it('Today 上一篇仅来自实际打开历史，跨文件夹且跳过已删除文档，回退后持续记住',async()=>{
+  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'Today 历史测试'})).data;
+  const make=async(title:string)=>(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:folder.id,title})).data.id;
+  const a=await make('真正的上一篇'),b=await make('后来已删除的上一篇'),c=await make('当前文档');await make('文件夹里最新但未在 Today 打开的文档');
+  for(const id of [a,b,c]){await request('PUT','/view-preferences/today-content',{mode:'document',id});expect((await request('POST','/today/resolve',{date:'2099-12-22'})).data).toMatchObject({documentId:id});}
+  await request('DELETE',`/nodes/${b}`);await request('DELETE',`/nodes/${c}`);
+  expect((await request('POST','/today/resolve',{date:'2099-12-22'})).data).toMatchObject({documentId:a});
+  const preference=(await request<{settings:{mode:string;id:string}}>('GET','/view-preferences/today-content')).data;
+  expect(preference.settings).toEqual({mode:'document',id:a});
+  expect((await request('POST','/today/resolve',{date:'2099-12-23'})).data).toMatchObject({documentId:a});
+  await request('POST',`/nodes/${c}/restore`,{});expect((await request('POST','/today/resolve',{date:'2099-12-23'})).data).toMatchObject({documentId:a});
+  await request('DELETE',`/nodes/${a}`);await request('POST',`/nodes/${a}/permanently-delete`,{confirm:true});
+  const next=await request<{documentId:string|null}>('POST','/today/resolve',{date:'2099-12-23'});expect(next.status).toBe(200);expect(next.data.documentId).not.toBe(a);expect(next.data.documentId).not.toBe(b);expect(next.data.documentId).not.toBe(c);
+ });
+ it('Today 当前文档随父文件夹回收而回退，移走的文档不受原文件夹删除影响',async()=>{
+  const f=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'Today 父文件夹'})).data.id;
+  const other=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'Today 其他文件夹'})).data.id;
+  const a=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:other,title:'跨文件夹上一篇'})).data.id;
+  const b=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:f,title:'随父文件夹回收'})).data.id;
+  for(const id of [a,b]){await request('PUT','/view-preferences/today-content',{mode:'document',id});await request('POST','/today/resolve',{date:'2099-12-24'});}
+  await request('DELETE',`/nodes/${f}`);expect((await request('POST','/today/resolve',{date:'2099-12-24'})).data).toMatchObject({documentId:a});
+  await request('POST',`/nodes/${f}/restore`,{});expect((await request('POST','/today/resolve',{date:'2099-12-24'})).data).toMatchObject({documentId:a});
+  await request('PUT','/view-preferences/today-content',{mode:'document',id:b});await request('POST','/today/resolve',{date:'2099-12-24'});
+  await request('PATCH',`/nodes/${b}`,{parentId:other});await request('DELETE',`/nodes/${f}`);
+  expect((await request('POST','/today/resolve',{date:'2099-12-24'})).data).toMatchObject({documentId:b});
+ });
+ it('文件夹递归连接既有和未来普通待办，文件覆盖、关闭与移动保留身份及用时',async()=>{
+  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'连接范围'})).data.id;
+  const child=(await request<{id:string}>('POST','/nodes',{kind:'folder',parentId:folder,title:'子文件夹'})).data.id;
+  const outside=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'未连接位置'})).data.id;
+  const create=async()=>{const node=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:child,useFolderTemplate:false})).data;const doc=(await request<DocumentDTO>('GET',`/documents/${node.id}`)).data;const result=await request<DocumentDTO>('PUT',`/documents/${node.id}/content`,{content:{type:'doc',content:[{type:'taskList',content:[{type:'taskItem',attrs:{checked:true},content:[{type:'paragraph',content:[{type:'text',text:'原有普通待办',marks:[{type:'bold'}]}]}]}]}]},schemaVersion:1,expectedVersion:doc.version,clientMutationId:randomUUID()});expect(result.status,JSON.stringify(result.error)).toBe(200);return node.id;};
+  const a=await create();expect((await request<DocumentDTO>('GET',`/documents/${a}`)).data.tasks).toHaveLength(0);
+  expect((await request('PATCH',`/nodes/${folder}/connections`,{calendar:true,records:true})).status).toBe(200);
+  let doc=(await request<DocumentDTO>('GET',`/documents/${a}`)).data;expect(doc.tasks).toHaveLength(1);const task=doc.tasks[0];expect(task.completed).toBe(true);expect(task.recordDate).toBeNull();expect(doc.content.content?.[0].type).toBe('taskList');expect(JSON.stringify(doc.content)).toContain('bold');
+  for(const target of ['calendar','records'])expect((await request<TaskDTO[]>('GET','/'+target)).data.some(t=>t.id===task.id)).toBe(true);
+  await request('POST',`/tasks/${task.id}/time-entries`,{durationSeconds:600,note:'保留明细'});
+  await request('PATCH',`/nodes/${a}/connections`,{calendar:false});
+  await request('PATCH',`/nodes/${folder}/connections`,{calendar:false,records:false});
+  expect((await request<TaskDTO[]>('GET','/records')).data.some(t=>t.id===task.id)).toBe(false);
+  expect((await request<TaskDTO>('GET',`/tasks/${task.id}`)).data.actualSeconds).toBe(600);
+  await request('PATCH',`/nodes/${folder}/connections`,{calendar:true,records:true});
+  doc=(await request<DocumentDTO>('GET',`/documents/${a}`)).data;expect(doc.tasks[0].id).toBe(task.id);expect(doc.tasks[0].completed).toBe(true);
+  expect((await request<TaskDTO[]>('GET','/calendar')).data.some(t=>t.id===task.id)).toBe(false);
+  expect((await request<TaskDTO[]>('GET','/records')).data.some(t=>t.id===task.id)).toBe(true);
+  await request('PATCH',`/nodes/${a}/connections`,{calendar:null,records:null});expect((await request<TaskDTO[]>('GET','/calendar')).data.some(t=>t.id===task.id)).toBe(true);
+  const future=await create();expect((await request<DocumentDTO>('GET',`/documents/${future}`)).data.tasks).toHaveLength(1);
+  await request('PATCH',`/nodes/${a}`,{parentId:outside});expect((await request<TaskDTO[]>('GET','/records')).data.some(t=>t.id===task.id)).toBe(false);
+  await request('PATCH',`/nodes/${a}`,{parentId:child});expect((await request<TaskDTO[]>('GET','/records')).data.some(t=>t.id===task.id)).toBe(true);
+  expect((await request<TaskDTO>('GET',`/tasks/${task.id}`)).data.actualSeconds).toBe(600);
+  doc=(await request<DocumentDTO>('GET',`/documents/${a}`)).data;const item=doc.content.content![0].content![0];item.content![0].content=[{type:'text',text:'继续编辑并保持身份'}];item.attrs!.checked=false;
+  const mutation=randomUUID(),payload={content:doc.content,schemaVersion:1,expectedVersion:doc.version,clientMutationId:mutation};
+  const saved=await request<DocumentDTO>('PUT',`/documents/${a}/content`,payload);const retry=await request<DocumentDTO>('PUT',`/documents/${a}/content`,payload);
+  expect(saved.status,JSON.stringify(saved.error)).toBe(200);expect(retry.data.tasks).toHaveLength(1);expect(saved.data.tasks[0].id).toBe(task.id);expect(saved.data.tasks[0].title).toBe('继续编辑并保持身份');expect(saved.data.tasks[0].completed).toBe(false);
+ });
+ it('连接文件夹内的导入仍是普通内容，只有主动连接导入文档后才纳入',async()=>{
+  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'连接与导入隔离'})).data.id;
+  await request('PATCH',`/nodes/${folder}/connections`,{calendar:true,records:true});
+  const imported=await request<{documentId:string}>('POST','/imports/documents',{clientImportId:randomUUID(),targetFolderId:folder,title:'普通勾选导入',content:{type:'doc',content:[{type:'taskList',content:[{type:'taskItem',attrs:{checked:true},content:[{type:'paragraph',content:[{type:'text',text:'导入保留纯内容'}]}]}]}]},schemaVersion:1,sourceName:'普通.md',sourceFormat:'md',converterVersion:'1',warnings:[]});
+  expect(imported.status,JSON.stringify(imported.error)).toBe(200);let doc=(await request<DocumentDTO>('GET',`/documents/${imported.data.documentId}`)).data;
+  expect(doc.tasks).toHaveLength(0);expect(doc.calendarDefault||doc.recordsDefault).toBe(false);
+  await request('PATCH',`/nodes/${doc.nodeId}/connections`,{records:true});doc=(await request<DocumentDTO>('GET',`/documents/${doc.nodeId}`)).data;expect(doc.tasks).toHaveLength(1);expect(doc.tasks[0].completed).toBe(true);
+ });
+ it('分栏和嵌套普通待办保持结构与同名独立身份；模板和副本重建身份并清空完成用时',async()=>{
+  const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'嵌套连接'})).data.id;await request('PATCH',`/nodes/${folder}/connections`,{records:true});
+  const id=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:folder,useFolderTemplate:false})).data.id;
+  const initial=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;
+  const item=(checked:boolean):Record<string,unknown>=>({type:'taskItem',attrs:{checked},content:[{type:'paragraph',content:[{type:'text',text:'同名待办',marks:[{type:'bold'}]}]}]});
+  const parent=item(true);(parent.content as unknown[]).push({type:'taskList',content:[item(false)]});
+  const content={type:'doc',content:[{type:'columns',attrs:{nodeId:randomUUID()},content:[{type:'column',attrs:{nodeId:randomUUID(),width:6},content:[{type:'taskList',content:[parent]}]},{type:'column',attrs:{nodeId:randomUUID(),width:6},content:[{type:'paragraph',content:[{type:'text',text:'其他栏内容'}]}]}]}]};
+  const saved=await request<DocumentDTO>('PUT',`/documents/${id}/content`,{content,schemaVersion:1,expectedVersion:initial.version,clientMutationId:randomUUID()});
+  expect(saved.status,JSON.stringify(saved.error)).toBe(200);expect(saved.data.tasks).toHaveLength(2);expect(new Set(saved.data.tasks.map(t=>t.id)).size).toBe(2);expect(saved.data.groups).toHaveLength(2);expect(JSON.stringify(saved.data.content)).toContain('bold');expect(JSON.stringify(saved.data.content)).toContain('其他栏内容');
+  await request('POST',`/tasks/${saved.data.tasks[0].id}/time-entries`,{durationSeconds:180});
+  const template=(await request<{id:string}>('POST','/templates',{documentId:id,name:'普通待办模板'})).data;
+  const created=(await request<{id:string}>('POST','/nodes',{kind:'document',templateId:template.id})).data;
+  const copied=(await request<{id:string}>('POST',`/documents/${id}/duplicate`,{})).data;
+  for(const nodeId of [created.id,copied.id]){const doc=(await request<DocumentDTO>('GET',`/documents/${nodeId}`)).data;expect(doc.tasks).toHaveLength(2);expect(doc.tasks.every(t=>!saved.data.tasks.some(old=>old.id===t.id)&&!t.completed&&t.actualSeconds===0)).toBe(true);expect(JSON.stringify(doc.content)).toContain('bold');}
  });
  it('永久删除需确认及所有权；仅删除该来源，不删除直接连接仍使用的事项',async()=>{
   const folder=(await request<{id:string}>('POST','/nodes',{kind:'folder',title:'永久删除测试'})).data;

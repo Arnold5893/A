@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useRef } from 'react';
 import type { TreeNode } from '../../../../../packages/contracts/index.js';
 import { api, useApp } from '../lib/api';
 import { LiveInput } from './LiveInput';
 type Folder=NonNullable<TreeNode['folder']>;
-export function FolderPrefix({node,onChange,onBack}:{node:TreeNode;onChange:(folder:Folder)=>void;onBack:()=>void}){
- const {refresh,notify}=useApp();const [pending,setPending]=useState(false);
- const save=async(patch:Record<string,unknown>)=>{const folder=await api<Folder>('folderSettings',{id:node.id,...patch});onChange(folder);await refresh();};
- return<><button className="menu-item" onClick={onBack}>返回</button><div className="menu-label">文件名默认前缀</div>{([['none','无'],['date','日期'],['custom','自定义'],['date-custom','日期＋自定义']]as const).map(([value,label])=><button type="button" key={value} disabled={pending} className={`menu-item ${(node.folder?.prefixMode??'none')===value?'selected':''}`} aria-pressed={(node.folder?.prefixMode??'none')===value} onClick={()=>{setPending(true);void save({prefixMode:value}).catch(e=>notify(e.message)).finally(()=>setPending(false));}}>{label}</button>)}<div className="prefix-text-field"><label htmlFor={'prefix-'+node.id}>自定义内容</label><LiveInput id={'prefix-'+node.id} aria-label="自定义前缀" value={node.folder?.prefixText??''} placeholder="直接输入" onSave={prefixText=>save({prefixText})} onError={e=>notify(e.message)}/></div></>;
+export function FolderPrefix({node,onChange}:{node:TreeNode;onChange:(folder:Folder)=>void}){
+ const {refresh,notify}=useApp();const writes=useRef<Promise<unknown>>(Promise.resolve());
+ const save=(patch:Record<string,unknown>)=>{const operation=writes.current.catch(()=>{}).then(async()=>{const folder=await api<Folder>('folderSettings',{id:node.id,...patch});onChange(folder);await refresh();});writes.current=operation;return operation;};
+ const choose=(prefixMode:string)=>{if(node.folder?.prefixMode!==prefixMode)void save({prefixMode}).catch(e=>notify(e.message));};
+ return<>{([['none','无'],['date','日期']]as const).map(([mode,label])=><button type="button" key={mode} className={`menu-item ${node.folder?.prefixMode===mode?'selected':''}`} aria-pressed={node.folder?.prefixMode===mode} onClick={()=>choose(mode)}>{label}</button>)}{(['custom','date-custom']as const).map(mode=><div key={mode} role="menuitemradio" aria-label={mode==='custom'?'自定义':'日期加自定义'} aria-checked={node.folder?.prefixMode===mode} className={`prefix-option ${node.folder?.prefixMode===mode?'selected':''}`} onClick={()=>choose(mode)}>{mode==='date-custom'&&<span>日期＋</span>}<LiveInput aria-label={mode==='custom'?'自定义前缀':'日期加自定义前缀'} placeholder="自定义" value={node.folder?.prefixText??''} onFocus={()=>choose(mode)} onSave={prefixText=>save({prefixMode:mode,prefixText})} onError={e=>notify(e.message)}/></div>)}</>;
 }

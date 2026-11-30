@@ -77,6 +77,7 @@ model Node {
   updatedAt DateTime @updatedAt
   document Document?
   folder FolderSetting?
+  connection NodeConnection?
   @@index([ownerId, parentId, position])
 }
 model Document {
@@ -88,6 +89,8 @@ model Document {
   includeHabits Boolean @default(false)
   calendarDefault Boolean @default(false)
   recordsDefault Boolean @default(false)
+  calendarBase Boolean @default(false)
+  recordsBase Boolean @default(false)
   templateOriginId String?
   importMetadata Json?
   groups RecordGroup[]
@@ -101,6 +104,12 @@ model FolderSetting {
   templateEnabled Boolean @default(false)
   prefixMode String @default("none")
   prefixText String @default("")
+}
+model NodeConnection {
+  nodeId String @id
+  node Node @relation(fields:[nodeId],references:[id],onDelete:Cascade)
+  calendar Boolean?
+  records Boolean?
 }
 model Template {
   id String @id @default(uuid())

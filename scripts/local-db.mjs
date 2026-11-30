@@ -1,13 +1,14 @@
 import EmbeddedPostgres from 'embedded-postgres';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-const databaseDir=resolve('.local/postgres');
-const pg=new EmbeddedPostgres({databaseDir,user:'daylight',password:'daylight_local',port:5432,persistent:true,autoRehydrateSymlinks:true});
+const databaseDir=resolve(process.env.A_LOCAL_DB_DIR||'.local/postgres');
+const port=Number(process.env.A_LOCAL_DB_PORT||5432);
+const pg=new EmbeddedPostgres({databaseDir,user:'daylight',password:'daylight_local',port,persistent:true,autoRehydrateSymlinks:true});
 if(!existsSync(resolve(databaseDir,'PG_VERSION')))await pg.initialise();
 await pg.start();
 const client=pg.getPgClient();await client.connect();
 const result=await client.query("SELECT 1 FROM pg_database WHERE datname = 'daylight'");if(!result.rowCount)await pg.createDatabase('daylight');
 const test=await client.query("SELECT 1 FROM pg_database WHERE datname = 'daylight_test'");if(!test.rowCount)await pg.createDatabase('daylight_test');await client.end();
-console.log('PostgreSQL 17 ready on localhost:5432; daylight + daylight_test');
-const stop=async()=>{await pg.stop();process.exit(0);};process.on('SIGINT',stop);process.on('SIGTERM',stop);
+console.log(`PostgreSQL 17 ready on localhost:${port}; daylight + daylight_test`);
+let stopping=false;const stop=async()=>{if(stopping)return;stopping=true;await pg.stop();process.exit(0);};process.on('SIGINT',stop);process.on('SIGTERM',stop);process.on('message',message=>{if(message==='stop')void stop();});process.on('disconnect',()=>void stop());
 setInterval(()=>{},60000);

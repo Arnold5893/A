@@ -10,8 +10,14 @@ try{
  await expect(page.locator('.record-table tbody tr')).toHaveCount(3);
  const before=await page.locator('.title-cell').evaluateAll(elements=>elements.map(e=>e.dataset.taskId));
  const rows=page.locator('.record-table tbody tr');
- await rows.last().locator('.row-drag').dragTo(rows.first());
+ const from=await rows.last().locator('.row-drag').boundingBox(),to=await rows.first().boundingBox();if(!from||!to)throw new Error('Missing row handle');await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();await page.mouse.move(from.x+from.width/2,to.y+to.height/2,{steps:14});await expect(page.locator('.row-selected')).toHaveCount(1);await page.mouse.up();
  await expect.poll(()=>page.locator('.title-cell').first().getAttribute('data-task-id')).toBe(before.at(-1));
+ const headers=page.locator('.record-table th');const columnBefore=await headers.evaluateAll(elements=>elements.map(el=>el.dataset.columnId));
+ const columnFrom=await headers.first().locator('.column-grip').boundingBox(),columnTo=await headers.nth(1).boundingBox(),tableBounds=await page.locator('.record-table').boundingBox(),rowHandle=await rows.first().locator('.row-drag').boundingBox();
+ if(columnFrom.y+columnFrom.height>tableBounds.y||rowHandle.x+rowHandle.width>tableBounds.x)throw new Error('Drag handles are inside the table');
+ await page.mouse.move(columnFrom.x+columnFrom.width/2,columnFrom.y+columnFrom.height/2);await page.mouse.down();await page.mouse.move(columnTo.x+columnTo.width/2,columnTo.y+columnTo.height/2,{steps:14});
+ await expect(page.locator('.record-table .column-selected')).toHaveCount(4);await page.screenshot({path:'docs/screenshots/records-whole-column-drag.png'});await page.mouse.up();
+ await expect(headers.nth(1)).toHaveAttribute('data-column-id',columnBefore[0]);
  const handle=await rows.first().locator('.row-height-handle').first().boundingBox();
  if(!handle)throw new Error('Missing row resize handle');
  await page.mouse.move(handle.x+10,handle.y+2);await page.mouse.down();await page.mouse.move(handle.x+10,handle.y+30,{steps:8});await page.mouse.up();
@@ -25,6 +31,7 @@ try{
  await app.close();app=await launch();page=await app.firstWindow();
  await page.getByRole('button',{name:'总记录',exact:true}).first().click();
  await expect.poll(()=>page.locator('.title-cell').first().getAttribute('data-task-id')).toBe(before.at(-1));
+ await expect(page.locator('.record-table th').nth(1)).toHaveAttribute('data-column-id',columnBefore[0]);
  const restoredHeight=await page.locator('.record-table tbody tr').first().evaluate(e=>e.getBoundingClientRect().height);
  const restoredWidth=await page.locator('.record-table th').first().evaluate(e=>e.getBoundingClientRect().width);
  if(Math.abs(restoredHeight-height)>2||Math.abs(restoredWidth-width)>2)throw new Error('Size preferences were not restored');

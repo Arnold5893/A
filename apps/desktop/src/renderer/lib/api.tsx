@@ -5,7 +5,9 @@ declare global { interface Window { aDesktop?: Bridge } }
 export const queryClient = new QueryClient({defaultOptions:{queries:{retry:1,refetchOnWindowFocus:false},mutations:{retry:false}}});
 export const bridge=()=>{if(!window.aDesktop)throw new Error('请通过 A 桌面应用打开');return window.aDesktop;};
 export class ApiError extends Error {}
-export async function api<T>(operation:Operation,input:Record<string,unknown>={}):Promise<T>{const response=await bridge().request<{data:T}>(operation,input);return response.data;}
+const documentFlushers=new Map<string,()=>Promise<void>>();
+export function registerDocumentFlusher(id:string,flush:()=>Promise<void>){documentFlushers.set(id,flush);return()=>{documentFlushers.delete(id);};}
+export async function api<T>(operation:Operation,input:Record<string,unknown>={}):Promise<T>{if(operation==='nodeConnections')for(const flush of documentFlushers.values())await flush();const response=await bridge().request<{data:T}>(operation,input);return response.data;}
 export async function openCreatedNode(node:TreeNode,navigate:(route:Route)=>void){
  const [bootstrap,document]=await Promise.all([api<BootstrapDTO>('bootstrap'),node.kind==='document'?api<import('../../../../../packages/contracts/index.js').DocumentDTO>('document',{id:node.id}):Promise.resolve(null)]);
  if(document)queryClient.setQueryData(['document',node.id],document);

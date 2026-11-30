@@ -148,3 +148,55 @@
 .records-view .table-scroll::-webkit-scrollbar{display:none}
 .record-group.is-empty:not(.as-table){min-height:0;height:0;margin:0}
 .record-group.is-empty:not(.as-table) .group-controls{display:none}
+:root{--popup-border:#e4e7eb;--popup-radius:9px;--popup-shadow:0 6px 22px #25324612,0 1px 3px #25324606}
+.popover,.modal,.light-tooltip,.format-toolbar,.toast{border:1px solid var(--popup-border);border-radius:var(--popup-radius);box-shadow:var(--popup-shadow);outline:none}
+.modal{box-shadow:0 12px 40px #2532461a,0 2px 6px #25324608}
+.toast{background:#fff;color:#68717c}
+.toast button{color:#8e98a3}
+.popover :is(button,input,textarea,select):focus-visible,.modal :is(button,input,textarea,select):focus-visible{outline:1px solid #c4cfd9;outline-offset:1px;border-radius:4px}
+.hover-submenu{position:relative}
+.menu .submenu-trigger{display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px}
+.submenu-trigger span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.submenu-trigger svg{color:#9aa1a9;flex:none}
+.hover-submenu-panel{position:fixed;z-index:101;width:143px;max-height:calc(100vh - 12px);overflow-y:auto;animation:none}
+.hover-submenu-panel .menu-label{color:#8c949d}
+.folder-list-item.new{border-bottom:0;text-decoration:none}
+.prefix-option{display:flex;align-items:center;gap:3px;padding:5px;border-radius:5px;font-size:13px;cursor:pointer;min-height:34px}
+.prefix-option.selected{background:#eceff2}
+.prefix-option span{flex:none}
+.prefix-option input{width:0;min-width:0;flex:1;border:1px solid #e4e7eb;border-radius:4px;background:#fff;padding:5px 6px;font-size:13px}
+.prefix-option input::placeholder{color:#abb1b8}
+.prose-editor .edge-table table{margin:0}
+.prose-editor .edge-table{margin:15px 0}
+.table-edge-column{top:0}
+.table-edge-row{border-radius:0 0 4px 4px}
+.table-edge-column{border-radius:0 4px 4px 0}
+.record-table-inner{padding:24px 20px 20px 24px}
+.table-edge-record-row{left:24px}
+.table-edge-record-column{top:24px}
+.record-table .row-drag{left:-24px;width:20px;height:24px;top:calc(50% - 12px);justify-content:center;border-radius:4px}
+.record-table .row-drag:focus-visible,.record-table tr:hover .row-drag{opacity:1}
+.record-table .column-grip{position:absolute;top:-23px;left:calc(50% - 12px);margin:0;width:24px;height:20px;justify-content:center;border-radius:4px;opacity:0}
+.record-table th:hover .column-grip,.record-table .column-grip:focus-visible{opacity:1}
+.record-table .column-grip svg{transform:rotate(90deg)}
+.record-table tr.row-selected>td,.record-table .column-selected{background:#eef2f6!important;box-shadow:inset 0 1px #c7d1dc,inset 0 -1px #c7d1dc}
+.record-table .column-drop{border-left:2px solid #a9b9c9}
+.record-table td:first-child{overflow:visible;padding-left:11px}
+.table-heading .column-heading-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.today-unavailable{flex-direction:column;max-width:640px;margin:0 auto;padding:70px 28px;text-align:center}
+.today-unavailable p{font-size:14px;line-height:1.8}
+.menu .document-toggle{display:flex;align-items:center;gap:7px;width:100%;border-radius:5px;background:transparent}
+.menu .document-toggle[aria-pressed="true"]{background:#eceff2;color:#343c45}
+.group-setting .document-toggle{justify-content:flex-start}
+.column-heading-trigger{display:block;width:100%;height:100%;padding:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:inherit}
+.column-heading-trigger:hover{color:#535d68}
+.light-tooltip{max-width:min(280px,calc(100vw - 16px))}
+@supports (appearance:base-select){
+ select,.app select,.modal select,.popover select,.record-table select,.task-detail select{appearance:base-select}
+ select::picker(select){appearance:base-select;background:#fff;border:1px solid var(--popup-border);border-radius:var(--popup-radius);box-shadow:var(--popup-shadow);padding:4px;outline:none;max-height:320px;overflow:auto;color:#56606b}
+ select::picker-icon{display:none}
+ select option{border:0;border-radius:5px;padding:6px 9px;min-height:28px;font-size:13px}
+ select option:hover,select option:focus-visible{background:#f2f4f6;outline:none}
+ select option:checked{background:#eef1f4;color:#343c45}
+ select option::checkmark{color:#8b97a3}
+}

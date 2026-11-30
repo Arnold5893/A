@@ -3,6 +3,7 @@ import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { operations, type Operation, type UserDTO } from '../../../../packages/contracts/index.js';
+import { fetchService } from './fetch-service.js';
 let token:string|null=null;let user:UserDTO|null=null;
 let serverUrl='http://localhost:3001';
 const configPath=()=>join(app.getPath('userData'),'config.json');
@@ -15,9 +16,9 @@ function validateServer(value:string){const url=new URL(value);if(url.username||
 async function clearSession(){token=null;user=null;await rm(sessionPath(),{force:true});}
 export async function configure(value:string){const next=validateServer(value);if(next!==serverUrl){await logout();serverUrl=next;await mkdir(app.getPath('userData'),{recursive:true});await writeFile(configPath(),JSON.stringify({serverUrl}));}}
 async function fetchApi(path:string,method:string,body?:unknown){
-  const response=await fetch(`${serverUrl}${path}`,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),Origin:serverUrl,...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(20000),redirect:'error'});
-  const payload=await response.json() as {data?:unknown;error?:{message?:string;code?:string};message?:string};
-  if(!response.ok){if(response.status===401)await clearSession();throw new Error(payload.error?.message??payload.message??`请求失败 (${response.status})`);}
+  const response=await fetchService(`${serverUrl}${path}`,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),Origin:serverUrl,...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error'});
+  const payload=await response.json() as {data?:unknown;error?:{message?:string;code?:string};message?:string;requestId?:string};
+  if(!response.ok){if(response.status===401)await clearSession();const message=payload.error?.message??payload.message??`请求失败 (${response.status})`;throw new Error(message+(response.status>=500&&payload.requestId?`（请求 ${payload.requestId}）`:''));}
   const next=response.headers.get('set-auth-token');if(next){token=next;if((await safeStorage.isAsyncEncryptionAvailable())){await mkdir(app.getPath('userData'),{recursive:true});await writeFile(sessionPath(),await safeStorage.encryptStringAsync(next));}}
   return payload;
 }

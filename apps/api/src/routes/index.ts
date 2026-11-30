@@ -15,6 +15,8 @@ import { convertGroup } from '../services/convert-group.js';
 import { createField, updateField } from '../services/fields.js';
 import { permanentlyDeleteNode } from '../services/trash.js';
 import { ensureHabitMaintenance } from '../services/habit-maintenance.js';
+import { updateConnections,readConnectionTree } from '../services/connections.js';
+import { resolveToday } from '../services/today.js';
 import { recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
 const uuid = z.string().uuid();
 const listQuery = z.object({ start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
@@ -25,7 +27,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const err = error as Error;
     if (err instanceof z.ZodError) return reply.code(400).send({ error: { code: 'VALIDATION', message: err.issues.map(i=>i.message).join('；') }, requestId: request.id });
     if (err instanceof AppError) return reply.code(err.status).send({ error: { code: err.code, message: err.message }, requestId: request.id });
-    app.log.error({ requestId: request.id, name: err.name }, 'request failed');
+    const diagnostic=err as Error&{code?:string;cause?:{code?:string};meta?:{code?:string;modelName?:string}};
+    app.log.error({ requestId: request.id, method:request.method, path:request.routeOptions.url, name:err.name,code:diagnostic.code,causeCode:diagnostic.cause?.code,databaseCode:diagnostic.meta?.code,model:diagnostic.meta?.modelName }, 'request failed');
     reply.code(500).send({ error: { code: 'INTERNAL', message: '服务暂时无法完成请求，请重试' }, requestId: request.id });
   });
   app.route({ method: ['GET','POST'], url: '/api/auth/*', handler: async (request, reply) => {
@@ -50,10 +53,12 @@ export async function registerRoutes(app: FastifyInstance) {
     ]);
     const owners = await db.user.findMany({ where: { id: { in: grants.map(g=>g.ownerId) } }, select: { id: true, name: true } });
     const maintenance=await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:'habit-maintenance'}}});const hiddenId=(maintenance?.settings as {documentId?:string}|undefined)?.documentId;
-    return { user, settings, nodes:nodes.filter(n=>n.id!==hiddenId), habits, templates, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
+    const connections=new Map((await readConnectionTree(ownerId)).map(node=>[node.id,node.connections]));
+    return { user, settings, nodes:nodes.filter(n=>n.id!==hiddenId).map(node=>({...node,connections:connections.get(node.id)})), habits, templates, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
   });
   route('GET','/tree', async ({ownerId,query}) => { const active = await activeNodeIds(db,ownerId); return db.node.findMany({ where: { ownerId, parentId: query.parentId ?? null, id: { in: [...active] } }, include: { folder: true }, orderBy: { position: 'asc' }, take: 200 }); });
   route('POST','/nodes', ({ownerId,body}) => createNode(ownerId,z.object({kind:z.enum(['folder','document']),parentId:uuid.nullable().optional(),title:z.string().max(500).optional(),useFolderTemplate:z.boolean().optional(),templateId:uuid.optional()}).strict().parse(body)));
+  route('PATCH','/nodes/:id/connections',({ownerId,params,body})=>updateConnections(ownerId,uuid.parse(params.id),z.object({calendar:z.boolean().nullable().optional(),records:z.boolean().nullable().optional()}).strict().parse(body)));
   route('PATCH','/nodes/:id',({ownerId,params,body})=>moveNode(ownerId,uuid.parse(params.id),z.object({title:z.string().max(500).optional(),parentId:uuid.nullable().optional(),position:z.number().finite().optional()}).strict().parse(body)));
   route('DELETE','/nodes/:id',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id)));
   route('POST','/nodes/:id/restore',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id),true));
@@ -70,6 +75,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('GET','/templates',({ownerId})=>db.template.findMany({where:{ownerId}}));
   route('POST','/templates',async ({ownerId,body})=>{ const input=z.object({documentId:uuid,name:z.string().min(1).max(500)}).parse(body);await ownedNode(db,ownerId,input.documentId);const doc=await db.document.findUniqueOrThrow({where:{nodeId:input.documentId}});return db.template.create({data:{ownerId,name:input.name,blueprint:json(await blueprintOf(db,ownerId,doc.content as unknown as EditorNode,true)),calendarDefault:doc.calendarDefault,recordsDefault:doc.recordsDefault,includeHabitsDefault:doc.includeHabits}}); });
   route('PATCH','/templates/:id',async ({ownerId,params,body})=>{const {documentId,...patch}=z.object({documentId:uuid.optional(),name:z.string().min(1).max(500).optional(),calendarDefault:z.boolean().optional(),recordsDefault:z.boolean().optional(),includeHabitsDefault:z.boolean().optional()}).strict().parse(body);return transact(ownerId,async tx=>{if(!await tx.template.findFirst({where:{id:params.id,ownerId}}))fail('NOT_FOUND','模板不存在',404);let blueprint;let defaults={};if(documentId){await ownedNode(tx,ownerId,documentId);const doc=await tx.document.findUniqueOrThrow({where:{nodeId:documentId}});blueprint=json(await blueprintOf(tx,ownerId,doc.content as unknown as EditorNode,true));defaults={calendarDefault:doc.calendarDefault,recordsDefault:doc.recordsDefault,includeHabitsDefault:doc.includeHabits};}return tx.template.update({where:{id:params.id},data:{...defaults,...patch,...(blueprint?{blueprint}:{}),version:{increment:1}}});});});
+  route('POST','/today/resolve',({ownerId,body})=>{const input=z.object({date:recordDate,createIfDeleted:z.boolean().optional()}).strict().parse(body);return resolveToday(ownerId,input.date,input.createIfDeleted);});
   route('POST','/daily-plans/ensure',({ownerId,body})=>{const input=z.object({date:recordDate,folderId:uuid.optional(),templateId:uuid.optional()}).strict().parse(body);return ensureDaily(ownerId,input.date,input.folderId,input.templateId);});
   route('POST','/documents/:id/habits/ensure',async ({ownerId,params})=>{await transact(ownerId,tx=>ensureHabitsIn(tx,ownerId,params.id));return getDocument(ownerId,params.id);});
   route('GET','/habits',({ownerId})=>db.habitDefinition.findMany({where:{ownerId,deletedAt:null},orderBy:{createdAt:'asc'}}));
@@ -97,7 +103,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('POST','/record-fields',({ownerId,body})=>createField(ownerId,body));
   route('PATCH','/record-fields/:id',({ownerId,params,body})=>updateField(ownerId,params.id,body));
   route('GET','/view-preferences/:contextKey',({ownerId,params})=>db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:params.contextKey}}}));
-  route('PUT','/view-preferences/:contextKey',({ownerId,params,body})=>{const settings=z.record(z.string(),z.json()).parse(body);return db.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey:params.contextKey}},create:{ownerId,contextKey:params.contextKey,settings:json(settings)},update:{settings:json(settings),version:{increment:1}}});});
+  route('PUT','/view-preferences/:contextKey',({ownerId,params,body})=>{const settings=z.record(z.string(),z.json()).parse(body);const save=(tx:typeof db|import('../db/index.js').Tx)=>tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey:params.contextKey}},create:{ownerId,contextKey:params.contextKey,settings:json(settings)},update:{settings:json(settings),version:{increment:1}}});return params.contextKey==='today-content'?transact(ownerId,save):save(db);});
   route('GET','/shares',async ({ownerId})=>{const grants=await db.shareGrant.findMany({where:{ownerId,revokedAt:null}});const users=await db.user.findMany({where:{id:{in:grants.map(g=>g.viewerId)}},select:{id:true,name:true,email:true}});return grants.map(g=>({...g,user:users.find(u=>u.id===g.viewerId)}));});
   route('POST','/shares',({ownerId,body})=>share(ownerId,z.object({email:z.email()}).parse(body).email));
   route('DELETE','/shares/:id',async ({ownerId,params})=>{const result=await db.shareGrant.updateMany({where:{id:params.id,ownerId},data:{revokedAt:new Date()}});if(!result.count)fail('NOT_FOUND','共享不存在',404);return {revoked:true};});

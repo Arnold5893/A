@@ -5,8 +5,9 @@ const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.
 try{
  const page=await app.firstWindow();
  await expect(page.getByLabel('事项名称')).toHaveCount(3,{timeout:30000});
- await page.locator('.prose-editor > p').last().click({button:'right'});
- await page.getByRole('menu').getByRole('button',{name:'参与记录的待办',exact:true}).click();
+ // Existing groups remain supported; the insertion menu no longer creates new record groups.
+ await page.evaluate(async()=>{const b=(await window.aDesktop.request('bootstrap')).data;const name=document.querySelector('[aria-label="文档标题"]').value;const node=b.nodes.find(n=>n.title===name);const doc=(await window.aDesktop.request('document',{id:node.id})).data;const content=structuredClone(doc.content);content.content.splice(content.content.length-1,0,{type:'recordGroup',attrs:{nodeId:crypto.randomUUID(),groupId:crypto.randomUUID(),presentation:'todo'},content:[]});await window.aDesktop.request('saveDocument',{id:node.id,content,schemaVersion:1,expectedVersion:doc.version,clientMutationId:crypto.randomUUID()});});
+ await page.reload();
  await expect(page.locator('.record-group')).toHaveCount(2);
  const second=page.locator('.record-group').last();
  await page.locator('.prose-editor > p').last().click({button:'right'});
