@@ -109,7 +109,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('DELETE','/shares/:id',async ({ownerId,params})=>{const result=await db.shareGrant.updateMany({where:{id:params.id,ownerId},data:{revokedAt:new Date()}});if(!result.count)fail('NOT_FOUND','共享不存在',404);return {revoked:true};});
   route('GET','/shared/:ownerId/records',({ownerId,params,query})=>queryTasks(params.ownerId,'records',listQuery.parse(query),ownerId),false);
   route('GET','/shared/:ownerId/fields',async({ownerId,params})=>{await canReadRecords(db,ownerId,params.ownerId);return db.customField.findMany({where:{ownerId:params.ownerId,archivedAt:null},select:{id:true,name:true,type:true,options:true}});});
-  route('GET','/shared/:ownerId/tasks/:taskId',async ({ownerId,params})=>{await canReadRecords(db,ownerId,params.ownerId);const t=await recordTask(db,ownerId,params.taskId);if(t.ownerId!==params.ownerId)fail('FORBIDDEN','无权访问',403);return toDTO(db,t,true);});
+  route('GET','/shared/:ownerId/tasks/:id',async ({ownerId,params})=>{await canReadRecords(db,ownerId,params.ownerId);const t=await recordTask(db,ownerId,params.id);if(t.ownerId!==params.ownerId)fail('FORBIDDEN','无权访问',403);return toDTO(db,t,true);});
   route('GET','/record-tasks/:id/comments',({ownerId,params,query})=>comments(ownerId,params.id,query.cursor),false);
   route('POST','/record-tasks/:id/comments',({ownerId,params,body})=>addComment(ownerId,params.id,body));
   route('PATCH','/comments/:id',({ownerId,params,body})=>changeComment(ownerId,params.id,z.object({body:z.string()}).parse(body).body));

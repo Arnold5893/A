@@ -7,3 +7,4 @@ onlyBuiltDependencies:
   - '@prisma/engines'
   - prisma
   - embedded-postgres
+  - '@embedded-postgres/windows-x64'

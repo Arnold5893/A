@@ -4,21 +4,44 @@ electronVersion: 45.5.0
 directories:
   app: apps/desktop
   output: release
+# 发布由 .github/workflows/release.yml 负责。
+# 这里显式置空，避免 electron-builder 检测到 git tag 后自行发布（v27 将移除该隐式行为）。
+publish: null
 files:
   - out/**/*
   - package.json
   - '!node_modules/**/*'
   - '!**/node_modules/**/*'
 asar: true
+# 注意：output 目录是 release/，打包时会被清理，
+# 所以第三方许可文件必须生成在 release/ 之外，避免 extraFiles 找不到。
 extraFiles:
   - from: LICENSE
     to: LICENSE.A.txt
-  - from: release/THIRD_PARTY_LICENSES.txt
+  - from: build/THIRD_PARTY_LICENSES.txt
     to: THIRD_PARTY_LICENSES.txt
 win:
   icon: apps/desktop/resources/icon.ico
   target:
     - target: nsis
+      arch: [x64]
+mac:
+  icon: apps/desktop/resources/icon.icns
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+linux:
+  icon: apps/desktop/resources/icon.png
+  category: Office
+  # deb 需要 maintainer；与 package.json 的 author 保持一致，双保险
+  maintainer: Guan <2307786059@qq.com>
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
       arch: [x64]
 nsis:
   include: apps/desktop/resources/installer.nsh

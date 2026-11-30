@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本号（例如 v1.0.0），手动触发时使用'
+        required: true
+
+permissions:
+  contents: write # 创建 Release 并上传资产
+
+env:
+  NODE_VERSION: '24.22.3'
+
+jobs:
+  build:
+    name: 构建 ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            build: pnpm dist:win
+            artifact: windows
+          - os: ubuntu-latest
+            platform: linux
+            build: pnpm dist:linux
+            artifact: linux
+          - os: macos-latest
+            platform: macos
+            build: pnpm dist:mac
+            artifact: macos
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 生成 Prisma Client
+        run: pnpm db:generate
+
+      # 把 tag（v1.2.3）写进 package.json，保证产物文件名与 tag 一致
+      - name: 同步版本号
+        shell: bash
+        run: |
+          REF="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${REF#v}"
+          echo "构建版本: $VERSION"
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: 构建 ${{ matrix.platform }}
+        shell: bash
+        run: |
+          set -o pipefail
+          ${{ matrix.build }} 2>&1 | tee build.log
+          EXIT=${PIPESTATUS[0]}
+          if [ "$EXIT" -ne 0 ]; then
+            echo "::group::构建失败，最后 120 行"
+            tail -n 120 build.log
+            echo "::endgroup::"
+            exit "$EXIT"
+          fi
+        env:
+          # macOS 未签名构建，跳过公证与签名
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-${{ matrix.artifact }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/*.deb
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: 发布 Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: 汇总校验值
+        shell: bash
+        run: |
+          cd artifacts
+          ls -la
+          # 各平台 SHA256SUMS 合并成一份，按文件名排序
+          if ls *.dmg *.exe *.AppImage *.deb *.zip >/dev/null 2>&1; then
+            sha256sum *.dmg *.exe *.AppImage *.deb *.zip 2>/dev/null | sort -k2 > SHA256SUMS.txt || true
+          fi
+          rm -f SHA256SUMS.txt.bak
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          # 正文优先级：tag 注解 > 自动生成的 commit 列表。
+          # 用 append_body 追加安装包信息，避免覆盖上面两者。
+          generate_release_notes: true
+          append_body: true
+          fail_on_unmatched_files: false
+          body: |
+            ---
+
+            ### 安装包
+
+            | 平台 | 文件 |
+            | --- | --- |
+            | Windows x64 | `A Setup *.exe`（NSIS 安装程序） |
+            | macOS | `A-*.dmg` / `A-*.zip`（未签名，首次打开需右键 → 打开） |
+            | Linux x64 | `A-*.AppImage` / `A-*.deb` |
+            | 源码 | `A-*-source.zip` |
+
+            校验值见 `SHA256SUMS.txt`。
+
+            > 本版本安装包未进行代码签名。Windows 会提示“未知发布者”，macOS 需手动绕过 Gatekeeper。
+          files: |
+            artifacts/*.exe
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.AppImage
+            artifacts/*.deb
+            artifacts/SHA256SUMS.txt

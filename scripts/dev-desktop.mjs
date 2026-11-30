@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import 'dotenv/config';
 import { setTimeout as delay } from 'node:timers/promises';
 import { localServices, stopChild } from './local-services.mjs';
+import { runPnpm } from './pnpm-run.mjs';
 const pnpm=process.env.npm_execpath;
 if(!pnpm)throw new Error('请使用 pnpm dev:desktop 启动');
-const run=args=>spawn(process.execPath,[pnpm,...args],{stdio:'inherit',windowsHide:true});
+const run=args=>runPnpm(pnpm,args);
 let prepared=false,desktop=null,stopping=false;
 const databaseUrl=process.env.DATABASE_URL||'postgresql://daylight:daylight_local@localhost:5432/daylight';
 const prepareDatabase=async()=>{

@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支的新提交自动取消旧任务，省额度
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # 项目要求 Node >=24 <25；锁到具体版本避免上游小版本漂移
+  NODE_VERSION: '24.22.3'
+  # 集成测试与漂移检查共用的连接串（与 .env.example 一致）
+  DATABASE_URL: postgresql://daylight:daylight_local@127.0.0.1:5432/daylight
+  SHADOW_DATABASE_URL: postgresql://daylight:daylight_local@127.0.0.1:5432/daylight_shadow
+  BETTER_AUTH_SECRET: ci-only-secret-at-least-32-characters-long
+  BETTER_AUTH_URL: http://localhost:3001
+  API_PUBLIC_URL: http://localhost:3001
+
+jobs:
+  # ---------------------------------------------------------------- L1 快速检查
+  checks:
+    name: 类型 / Lint / 单元测试 / 契约 / 密钥
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # Prisma Client 是生成物，不在 git 里；不先生成 typecheck 必然失败
+      - name: 生成 Prisma Client
+        run: pnpm db:generate
+
+      - name: 类型检查
+        run: pnpm typecheck
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: 单元测试
+        run: pnpm test
+
+      - name: 契约一致性（operations ↔ routes）
+        run: pnpm check:contract
+
+  # ---------------------------------------------------------------- 依赖审计
+  audit:
+    name: 依赖漏洞审计
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 只看 high/critical；moderate 以下不阻塞（避免炫依赖链噪音淹没真问题）
+      # 已评估不可达的条目在 scripts/audit-gate.mjs 的白名单里显式豁免
+      - name: 依赖审计（high 及以上，含白名单）
+        run: pnpm check:audit
+
+  # ---------------------------------------------------------------- 密钥扫描
+  secrets:
+    name: 敏感信息扫描
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks 需要完整历史
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ---------------------------------------------------------------- 迁移漂移
+  migrations:
+    name: Prisma 迁移漂移
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: daylight
+          POSTGRES_PASSWORD: daylight_local
+          POSTGRES_DB: daylight
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U daylight -d daylight"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 生成 Prisma Client
+        run: pnpm db:generate
+
+      # 在干净库上应用全部迁移，确认迁移链本身可执行
+      - name: 在干净库上执行迁移
+        run: pnpm db:migrate
+
+      # 迁移应用后的库结构必须与 schema.prisma 一致：
+      # 改了 schema 忘记 migrate 会在这里失败
+      - name: 迁移漂移检查
+        run: pnpm check:migrations
