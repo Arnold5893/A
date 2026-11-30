@@ -82,6 +82,24 @@ export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: strin
   }
   return node;
 }
+/**
+ * 打开模板编辑文档。
+ * 同一模板只保留一个编辑文档：已存在则直接返回（内容含上次修改），不存在才创建。
+ * 该文档保存时通过 templateOriginId 回写 Template.blueprint。
+ */
+export async function ensureTemplateEditor(ownerId: string, templateId: string) {
+  return transact(ownerId, async tx => {
+    const tpl = await tx.template.findFirst({ where: { id: templateId, ownerId } });
+    if (!tpl) fail('NOT_FOUND', '模板不存在', 404);
+    const existing = await tx.document.findFirst({
+      where: { templateOriginId: templateId, node: { ownerId, kind: 'document', deletedAt: null } },
+      include: { node: true },
+    });
+    if (existing) return existing.node;
+    return createNodeIn(tx, ownerId, { kind: 'document', title: `${tpl.name} · 编辑模板`, templateId });
+  });
+}
+
 export const createNode = (ownerId: string, input: Parameters<typeof createNodeIn>[2]) => transact(ownerId, tx => createNodeIn(tx, ownerId, input));
 export const getDocument=(ownerId:string,id:string)=>getDocumentIn(db,ownerId,id);
 export async function getDocumentIn(tx:Tx,ownerId: string, id: string) {
@@ -111,6 +129,15 @@ export async function saveDocument(ownerId: string, id: string, content: unknown
     for(const ref of previousHabitRefs)if(!currentRefs.has(ref.taskId))excluded.add(ref.taskId);
     for(const taskId of currentRefs)excluded.delete(taskId);
     if(excluded.size||priorExclusions)await tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey}},create:{ownerId,contextKey,settings:{taskIds:[...excluded]}},update:{settings:{taskIds:[...excluded]}}});
+    // 模板编辑文档：保存时把内容写回模板，保证“编辑模板”真的修改模板本身
+    const editing = await tx.document.findUnique({ where: { nodeId: id }, select: { templateOriginId: true } });
+    if (editing?.templateOriginId) {
+      const blueprint = await blueprintOf(tx, ownerId, clean as unknown as EditorNode, true);
+      await tx.template.updateMany({
+        where: { id: editing.templateOriginId, ownerId },
+        data: { blueprint: json(blueprint), version: { increment: 1 } },
+      });
+    }
     if (clientMutationId) await tx.documentMutation.create({ data: { documentId: id, ownerId, clientMutationId, version: expectedVersion + 1, contentHash } });
     return getDocumentIn(tx,ownerId,id);
   });

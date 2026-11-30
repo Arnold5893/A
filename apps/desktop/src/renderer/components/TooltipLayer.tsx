@@ -19,13 +19,13 @@ export function TooltipLayer(){
   };
   const over=(event:PointerEvent)=>{const element=elementOf(event.target);if(element===hovered)return;hovered=element;show(hovered);};
   const out=(event:PointerEvent)=>{const element=elementOf(event.target);if(element&&event.relatedTarget instanceof Node&&element.contains(event.relatedTarget))return;if(hovered===element){hovered=null;show(focused);}};
-  const focus=(event:FocusEvent)=>{focused=elementOf(event.target);if(!hovered)show(focused);};
+  const keyboard=new WeakSet<EventTarget>();const markKey=(event:KeyboardEvent)=>{if(event.key==='Tab')keyboard.add(document.activeElement??document.body);};const focus=(event:FocusEvent)=>{focused=elementOf(event.target);if(!hovered&&focused&&keyboard.has(event.target as EventTarget))show(focused);};
   const blur=(event:FocusEvent)=>{if(focused&&event.relatedTarget instanceof Node&&focused.contains(event.relatedTarget))return;focused=null;if(!hovered)hide();};
   const moved=()=>{hide();if(hovered?.isConnected&&hovered.matches(':hover'))show(hovered);};
-  document.addEventListener('pointerover',over);document.addEventListener('focusin',focus);
+  document.addEventListener('keydown',markKey);document.addEventListener('pointerover',over);document.addEventListener('focusin',focus);
   document.addEventListener('pointerout',out);document.addEventListener('focusout',blur);
   document.addEventListener('pointerdown',hide);window.addEventListener('scroll',moved,true);window.addEventListener('resize',moved);
-  return()=>{clearTimeout(timer);document.removeEventListener('pointerover',over);document.removeEventListener('focusin',focus);document.removeEventListener('pointerout',out);document.removeEventListener('focusout',blur);document.removeEventListener('pointerdown',hide);window.removeEventListener('scroll',moved,true);window.removeEventListener('resize',moved);};
+  return()=>{clearTimeout(timer);document.removeEventListener('keydown',markKey);document.removeEventListener('pointerover',over);document.removeEventListener('focusin',focus);document.removeEventListener('pointerout',out);document.removeEventListener('focusout',blur);document.removeEventListener('pointerdown',hide);window.removeEventListener('scroll',moved,true);window.removeEventListener('resize',moved);};
  },[]);
  return tip?createPortal(<div ref={ref} className="light-tooltip" role="tooltip" style={{left:position?.x??0,top:position?.y??0,visibility:position?'visible':'hidden'}}>{tip.text}</div>,document.body):null;
 }

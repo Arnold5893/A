@@ -49,7 +49,7 @@ export const operations = {
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
   documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
-  folderSettings: ['PATCH', '/folders/:id/settings'], templates: ['GET', '/templates'], saveTemplate: ['POST', '/templates'], updateTemplate: ['PATCH', '/templates/:id'],
+  folderSettings: ['PATCH', '/folders/:id/settings'], templates: ['GET', '/templates'], saveTemplate: ['POST', '/templates'], updateTemplate: ['PATCH', '/templates/:id'], editTemplate: ['POST', '/templates/:id/edit'],
   permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'],
   habitMaintenance: ['POST','/habits/maintenance-document'],
   ensureDaily: ['POST', '/daily-plans/ensure'], ensureHabits: ['POST', '/documents/:id/habits/ensure'], habitOccurrences: ['GET', '/habit-occurrences'], habits: ['GET', '/habits'], createHabit: ['POST', '/habits'], updateHabit: ['PATCH', '/habits/:id'], reorderHabits: ['POST', '/habits/reorder'], suppressHabit: ['POST', '/habit-occurrences/:id/suppress'], restoreHabit: ['POST', '/habit-occurrences/:id/restore'],

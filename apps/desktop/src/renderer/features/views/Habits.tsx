@@ -86,27 +86,6 @@ function HabitList({className, habits, update, onDeleteRequest, onReorder, onReq
  </div>;
 }
 
-/** 设置 → 工作区 → 习惯维护：保留原弹窗入口。 */
-export function HabitCard({open,onOpenChange}:{open:boolean;onOpenChange:(value:boolean)=>void}){
- const {bootstrap,refresh,notify}=useApp();const {run}=useAction();
- const [creating,setCreating]=useState(false);const [name,setName]=useState('');
- const [pending,setPending]=useState<HabitRow|null>(null);
- const update=async(id:string,patch:Record<string,unknown>)=>{await api('updateHabit',{id,...patch});await refresh();invalidate();};
- const remove=async(id:string,purge:boolean)=>{await api('updateHabit',{id,deleted:true,purge});await refresh();invalidate();notify(purge?'习惯及其打卡记录已删除':'习惯已删除，历史记录保留');};
- const create=()=>{if(!name.trim())return;void run(async()=>{await api('createHabit',{title:name.trim(),kind:'check',enabled:true,targetMinutes:null,activeFrom:today(bootstrap.user.timezone)});await refresh();invalidate();setName('');setCreating(false);});};
- return <><Modal wide open={open} onOpenChange={onOpenChange} title="习惯维护">
-  <HabitList className="habit-card-content" habits={bootstrap.habits} update={update} onDeleteRequest={setPending} onRequestCreate={()=>{setName('');setCreating(true);}}/>
-  <footer className="modal-footer"><button className="button" onClick={()=>{setName('');setCreating(true);}}><Plus size={15}/>新建习惯</button></footer>
- </Modal>
- <Modal open={creating} onOpenChange={setCreating} title="新建习惯">
-  <form onSubmit={e=>{e.preventDefault();create();}}>
-   <Field label="名称"><input autoFocus required aria-label="习惯名称" value={name} onChange={e=>setName(e.target.value)}/></Field>
-   <footer className="modal-footer"><button className="button primary">创建</button></footer>
-  </form>
- </Modal>
- <DeleteHabitDialog habit={pending} onClose={()=>setPending(null)} onConfirm={purge=>remove(pending!.id,purge)}/></>;
-}
-
 /** 侧栏“习惯”入口：完整增删改查 + 拖拽排序。 */
 export function HabitsView(){
  const {bootstrap,refresh,notify}=useApp();const {run}=useAction();
