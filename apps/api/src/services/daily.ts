@@ -23,17 +23,21 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
   await ownedNode(tx, ownerId, documentId);
   let doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId }, include: { groups: true } });
   const index=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId}});const planDate=index?.recordDate;
-  if (!doc.includeHabits || !planDate) return;
+  if (!doc.includeHabits || !planDate) return {added:0};
   const habits = await tx.habitDefinition.findMany({ where: { ownerId, enabled: true, deletedAt: null, activeFrom: { lte: planDate } } });
-  let group = doc.groups[0];
+  if(!habits.length)return {added:0};
+  const recordGroups=new Set<string>();const findGroups=(node:EditorNode)=>{if(node.type==='recordGroup')recordGroups.add(String(node.attrs?.groupId));for(const child of node.content??[])findGroups(child);};findGroups(doc.content as unknown as EditorNode);
+  let group = doc.groups.find(group=>recordGroups.has(group.id));
   if (!group) {
     const content = structuredClone(doc.content) as unknown as EditorNode; const nodeId = randomUUID(); const groupId = randomUUID();
     content.content ??= []; content.content.push({ type: 'recordGroup', attrs: { nodeId, groupId, presentation: 'todo' } });
     await syncReferences(tx, ownerId, documentId, content); await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
-    doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId }, include: { groups: true } }); group = doc.groups[0];
+    doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId }, include: { groups: true } }); group = doc.groups.find(group=>group.id===groupId);
   }
+  if(!group)fail('NO_GROUP','习惯参与组未能创建，请重试');
   const exclusion=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:`document-habit-exclusions:${documentId}`}}});
   const excluded=new Set((exclusion?.settings as {taskIds?:string[]}|undefined)?.taskIds??[]);
+  let added=0;
   for (const habit of habits) {
     const key = { ownerId, habitId: habit.id, recordDate: planDate! };
     let occurrence = await tx.habitOccurrence.findUnique({ where: { ownerId_habitId_recordDate: key } });
@@ -44,8 +48,23 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
       for (const name of habit.tags as string[]) { const tag = await tx.tag.upsert({ where: { ownerId_name: { ownerId, name } }, create: { ownerId, name }, update: {} }); await tx.taskTag.create({ data: { taskId: task.id, tagId: tag.id } }); }
     }
     if(occurrence.taskId&&excluded.has(occurrence.taskId))continue;
-    if (occurrence.taskId && !(await tx.documentTask.findUnique({ where: { documentId_taskId: { documentId, taskId: occurrence.taskId } } }))) await insertReference(tx, ownerId, documentId, group.id, occurrence.taskId);
+    if (occurrence.taskId && !(await tx.documentTask.findUnique({ where: { documentId_taskId: { documentId, taskId: occurrence.taskId } } }))) {await insertReference(tx, ownerId, documentId, group.id, occurrence.taskId);added++;}
   }
+  return {added};
+}
+
+async function removePlanHabitReferences(tx:Tx,ownerId:string,documentId:string,planDate:string){
+ const references=await tx.documentTask.findMany({where:{documentId},select:{taskId:true}});
+ const occurrences=await tx.habitOccurrence.findMany({where:{ownerId,recordDate:planDate,taskId:{in:references.map(ref=>ref.taskId)}},select:{taskId:true}});
+ const removeIds=new Set(occurrences.map(item=>item.taskId));
+ if(!removeIds.size)return 0;
+ const doc=await tx.document.findUniqueOrThrow({where:{nodeId:documentId}}),content=structuredClone(doc.content) as unknown as EditorNode;
+ const remove=(node:EditorNode)=>{if(node.content)node.content=node.content.filter(child=>!((child.type==='taskReference'||child.type==='taskItem')&&removeIds.has(String(child.attrs?.taskId))));for(const child of node.content??[])remove(child);};
+ remove(content);
+ if(!content.content?.length)content.content=[{type:'paragraph'}];
+ // Only detach this document's references. Occurrences, task facts, time and other sources survive.
+ await syncReferences(tx,ownerId,documentId,content);
+ return removeIds.size;
 }
 export async function ensureDaily(ownerId: string, date: string, folderId?: string) {
  await initialize(ownerId);
@@ -82,9 +101,14 @@ export async function suppressOccurrence(ownerId: string, taskId: string, restor
 }
 export async function documentSettings(ownerId: string, id: string, input: { includeHabits?: boolean; calendarDefault?: boolean; recordsDefault?: boolean; groups?: { id: string; calendarEnabled?: boolean; recordsEnabled?: boolean }[] }) {
   return transact(ownerId, async tx => { await ownedNode(tx, ownerId, id); const { groups, ...patch } = input;
+    const plan=input.includeHabits!==undefined?await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}}):null;
+    if(input.includeHabits&&!plan)fail('NOT_DAILY_PLAN','普通文档不支持加入习惯，请在每日计划中操作');
     if(input.calendarDefault!==undefined||input.recordsDefault!==undefined){const rule={...(input.calendarDefault!==undefined?{calendar:input.calendarDefault}:{}),...(input.recordsDefault!==undefined?{records:input.recordsDefault}:{})};await tx.nodeConnection.upsert({where:{nodeId:id},create:{nodeId:id,...rule},update:rule});}
     await tx.document.update({ where: { nodeId: id }, data: { ...patch, version: { increment: 1 } } });
     for (const g of groups ?? []) { const { id: groupId, ...values } = g; if (!(await tx.recordGroup.updateMany({ where: { id: groupId, documentId: id }, data: values })).count) fail('BAD_GROUP', '参与组不属于该文档'); }
-    if (input.includeHabits) await ensureHabitsIn(tx, ownerId, id); return { saved: true };
+    const habitChanges={added:0,removed:0};
+    if(input.includeHabits===false&&plan)habitChanges.removed=await removePlanHabitReferences(tx,ownerId,id,plan.recordDate);
+    if(input.includeHabits===true)habitChanges.added=(await ensureHabitsIn(tx,ownerId,id)).added;
+    return { saved: true,habitChanges };
   });
 }

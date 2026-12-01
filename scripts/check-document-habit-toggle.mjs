@@ -1,0 +1,35 @@
+import { _electron as electron, expect } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+const profile=resolve('.local/document-habit-toggle-'+randomUUID());
+await mkdir(profile,{recursive:true});await writeFile(resolve(profile,'config.json'),JSON.stringify({serverUrl:process.env.A_TEST_SERVER||'http://localhost:3111'}));
+const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:profile}});
+try{
+ const page=await app.firstWindow();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible({timeout:30000});
+ const request=(operation,input)=>page.evaluate(async({operation,input})=>(await window.aDesktop.request(operation,input)).data,{operation,input});
+ const date=await page.locator('.today-date-control .date-trigger').innerText(),{documentId}=await request('resolveToday',{date});
+ const original=await request('document',{id:documentId}),habitIds=original.tasks.filter(t=>t.habitId).map(t=>t.id);expect(habitIds).toHaveLength(3);
+ await page.locator('.prose-editor > p').last().click();await page.keyboard.insertText('习惯开关保留刚输入的正文');
+ await expect(page.getByLabel('文档正文',{exact:true})).toContainText('习惯开关保留刚输入的正文');
+ await page.getByRole('button',{name:'文档菜单',exact:true}).click();const toggle=page.getByRole('button',{name:'显示习惯',exact:true});await expect(toggle).toHaveAttribute('aria-pressed','true');await toggle.click();
+ await expect.poll(async()=>(await request('document',{id:documentId})).tasks.filter(t=>t.habitId).length).toBe(0);
+ await expect(page.getByLabel('事项名称')).toHaveCount(0);await expect(toggle).toHaveAttribute('aria-pressed','false');
+ await expect(page.locator('.prose-editor')).toContainText('习惯开关保留刚输入的正文');
+ await toggle.click();await expect(page.getByLabel('事项名称')).toHaveCount(3);
+ expect((await request('document',{id:documentId})).tasks.filter(t=>t.habitId).map(t=>t.id).sort()).toEqual(habitIds.sort());
+ await page.keyboard.press('Escape');await page.reload();await expect(page.getByLabel('事项名称')).toHaveCount(3);
+ const boot=await request('bootstrap');const folder=boot.nodes.find(n=>n.kind==='folder'&&n.title==='文档');
+ const ordinary=await request('createNode',{kind:'document',parentId:folder.id,title:'普通文档无习惯入口'});
+ await page.reload();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();
+ await page.locator(`[data-node-id="${folder.id}"] .tree-label`).click();
+ await page.getByRole('button',{name:'普通文档无习惯入口',exact:false}).filter({visible:true}).last().click();
+ await expect(page.getByLabel('文档标题',{exact:true})).toHaveValue(ordinary.title);
+ await page.getByRole('button',{name:'文档菜单',exact:true}).click();await expect(toggle).toHaveCount(0);
+ const historical=await request('ensureDaily',{date:'2000-01-01'});await page.keyboard.press('Escape');await page.reload();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();
+ await page.locator(`[data-node-id="${boot.settings.dailyPlanFolderId}"] .tree-label`).click();
+ await page.locator('[data-year="2000"]>.plan-group-heading').click();await page.locator('[data-month="2000-01"]>.plan-group-heading').click();await page.locator(`[data-document-id="${historical.documentId}"]`).click();
+ await page.getByRole('button',{name:'文档菜单',exact:true}).click();await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','false');await toggle.click();await expect(page.getByText('已开启显示习惯，该日期暂无可显示的习惯',{exact:true})).toBeVisible();
+ console.log('PASS: daily habit toggle removes and restores same IDs immediately and after reload; ordinary documents have no habit toggle');
+ console.log('PASS: unsaved body retained across toggle; no-eligible-habits date gives explicit feedback');
+}finally{await app.close();}
