@@ -15,3 +15,12 @@ apps/api/src/generated/
 A_完整交互原型_v1.html
 A_执行PRD_v1_桌面版.md
 /docs/screenshots/
+
+# Local Prisma skills and their tool aliases
+/.agents/skills/prisma-cli/
+/.agents/skills/prisma-client-api/
+/.claude/skills/prisma-cli
+/.claude/skills/prisma-client-api
+/.windsurf/skills/prisma-cli
+/.windsurf/skills/prisma-client-api
+/skills-lock.json
