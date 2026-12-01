@@ -19,6 +19,7 @@ import { TaskDetail } from './features/views/TaskDetail';
 import { Imports } from './features/views/Imports';
 import { ContextCard, type CardPoint } from './components/ContextCard';
 import { useInterfacePreferences, shortcutLabels, type Shortcut } from './lib/interface-preferences';
+import { themes, defaultThemeId, applyTheme } from './lib/themes';
 import { TrashCard } from './features/views/TrashCard';
 import { TooltipLayer } from './components/TooltipLayer';
 export function App(){
@@ -45,7 +46,10 @@ function Workspace({onLogout}:{onLogout:()=>void}){
  const [dragNode,setDragNode]=useState<string|null>(null);
  const [trashOpen,setTrashOpen]=useState(false);
  const [route,setRoute]=useState<Route>({kind:'today'});const [collapsed,setCollapsed]=useState(false);const [expanded,setExpanded]=useState<Set<string>>(new Set());const [notice,setNotice]=useState('');const [settings,setSettings]=useState(false);const [searchOpen,setSearchOpen]=useState(false);const [search,setSearch]=useState('');const [importsOpen,setImportsOpen]=useState(false);const [detail,setDetail]=useState<{task:TaskDTO;comments:boolean;sharedOwner?:string}|null>(null);const [move,setMove]=useState<TreeNode|null>(null);const [moveParent,setMoveParent]=useState('');
- const query=useQuery({queryKey:['bootstrap'],queryFn:()=>api<BootstrapDTO>('bootstrap')});const data=query.data;const notify=useCallback((value:string)=>setNotice(value),[]);useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),6000);return()=>clearTimeout(t);},[notice]);
+ const query=useQuery({queryKey:['bootstrap'],queryFn:()=>api<BootstrapDTO>('bootstrap')});const data=query.data;
+ // 启动时应用已保存的主题（避免每次都要打开设置才生效）
+ const themeQuery=useQuery({queryKey:['theme'],queryFn:()=>api<{settings:{themeId?:string}}|null>('preference',{contextKey:'interface-theme'})});
+ useEffect(()=>{const id=themeQuery.data?.settings?.themeId;if(id)applyTheme(id);},[themeQuery.data]);const notify=useCallback((value:string)=>setNotice(value),[]);useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),6000);return()=>clearTimeout(t);},[notice]);
  const act=async<T,>(fn:()=>Promise<T>)=>{try{return await fn();}catch(e){notify((e as Error).message);return undefined;}};
  const [selectedPlanDate,setSelectedPlanDate]=useState<string|null>(null);
  const navigate=useCallback((next:Route)=>{setDetail(null);if(next.kind==='today')setSelectedPlanDate(null);setRoute(next);},[]);const refresh=useCallback(()=>query.refetch(),[query.refetch]);
@@ -75,6 +79,9 @@ function SettingsDialog({open,onOpenChange,onLogout}:{open:boolean;onOpenChange:
  const ctx=ReactUseApp();const interfacePref=useInterfacePreferences();
  const [category,setCategory]=useState('账户');const [search,setSearch]=useState('');
  const [server,setServer]=useState('');const [zone,setZone]=useState(ctx.bootstrap.user.timezone);const [error,setError]=useState('');
+ const [themeId,setThemeId]=useState(defaultThemeId);
+ // 打开设置时读取已保存的主题
+ useEffect(()=>{if(!open)return;void api<{settings:{themeId?:string}}|null>('preference',{contextKey:'interface-theme'}).then(v=>{const id=v?.settings?.themeId;if(id){setThemeId(id);applyTheme(id);}}).catch(()=>{});},[open]);
  useEffect(()=>{if(open)void bridge().config().then(c=>setServer(c.serverUrl));},[open]);
  const save=async(fn:()=>Promise<unknown>)=>{try{await fn();await ctx.refresh();setError('');ctx.notify('设置已保存');}catch(e){setError((e as Error).message);}};
  const categories=['账户','界面','工作区','关于'];const settingSearch:Record<string,string>={'账户':'名称 邮箱 时区 登录 账号','界面':'Today 日历 总记录 数据面板 侧栏 快捷入口 删除 恢复 重新添加 顺序','工作区':'每日计划 文件夹 习惯 备份 导出 服务 地址','关于':'版本 A 桌面'};
@@ -82,6 +89,33 @@ function SettingsDialog({open,onOpenChange,onLogout}:{open:boolean;onOpenChange:
  <aside className="settings-navigation"><input aria-label="搜索设置" placeholder="搜索设置" value={search} onChange={e=>setSearch(e.target.value)}/>{categories.filter(c=>(c+' '+settingSearch[c]).toLowerCase().includes(search.toLowerCase())).map(c=><button className={category===c?'selected':''} key={c} onClick={()=>setCategory(c)}>{c}</button>)}</aside>
  <section className="settings-details"><h2>{category}</h2>
  {category==='账户'&&<><Field label="名称"><input readOnly value={ctx.bootstrap.user.name}/></Field><Field label="邮箱"><input readOnly value={ctx.bootstrap.user.email}/></Field><Field label="时区"><div className="row"><input value={zone} onChange={e=>setZone(e.target.value)}/><button className="button" onClick={()=>void save(()=>api('settings',{timezone:zone}))}>保存</button></div></Field><button className="button" onClick={()=>void save(async()=>{await bridge().logout();onOpenChange(false);queryClient.clear();onLogout();})}>切换账户 / 邮箱登录</button></>}
+ {category==='界面'&&<div className="settings-section">
+   <h3>主题色</h3>
+   <p className="settings-description">选择界面主题，改动立即生效并随偏好保存。</p>
+   <div className="theme-grid">{themes.map(t=>
+     <button type="button" key={t.id}
+       className={`theme-option ${themeId===t.id?'selected':''}`}
+       aria-pressed={themeId===t.id}
+       onClick={()=>void save(async()=>{
+         await api('savePreference',{contextKey:'interface-theme',themeId:t.id});
+         applyTheme(t);setThemeId(t.id);
+       })}>
+       <span className="theme-preview" style={{background:t.vars['--bg'],color:t.vars['--ink']}}>
+         <span className="tp-sidebar" style={{background:t.vars['--sidebar']}}>
+           <i className="tp-dot" style={{background:t.vars['--accent']}}/>
+           <i className="tp-line"/>
+           <i className="tp-line"/>
+         </span>
+         <span className="tp-body">
+           <i className="tp-chip" style={{background:t.vars['--accent-soft']}}/>
+           <i className="tp-bar"/>
+           <i className="tp-bar short"/>
+         </span>
+       </span>
+       <span className="theme-name">{t.name}{themeId===t.id&&<span className="check">✓</span>}</span>
+     </button>)}
+   </div>
+  </div>}
  {category==='界面'&&<div className="settings-section"><h3>侧栏快捷入口</h3><p className="settings-description">拖拽侧栏快捷入口可调整顺序；移除仅影响显示。</p>{interfacePref.value.order.map(kind=><div className="shortcut-setting" key={kind}><span>{shortcutLabels[kind]}</span><span className="spacer"/><button className="button subtle" disabled={!interfacePref.ready} onClick={()=>void save(()=>interfacePref.save({...interfacePref.value,hidden:interfacePref.value.hidden.includes(kind)?interfacePref.value.hidden.filter(v=>v!==kind):[...interfacePref.value.hidden,kind]}))}>{interfacePref.value.hidden.includes(kind)?'重新添加':'删除入口'}</button></div>)}</div>}
  {category==='工作区'&&<><Field label="每日计划文件夹"><select value={ctx.bootstrap.settings.dailyPlanFolderId??''} onChange={e=>void save(()=>api('settings',{dailyPlanFolderId:e.target.value}))}>{ctx.nodes.filter(n=>n.kind==='folder').map(n=><option value={n.id} key={n.id}>{n.title}</option>)}</select></Field><button className="settings-link" onClick={()=>void save(()=>bridge().exportFile('json'))}>导出空间备份</button><Field label="服务地址"><input type="url" value={server} onChange={e=>setServer(e.target.value)}/></Field><button className="button" onClick={()=>void save(async()=>{await bridge().configure(server);onOpenChange(false);onLogout();})}>更换服务并退出当前账号</button></>}
  {category==='关于'&&<p className="settings-description">A · 每日计划与记录<br/>桌面版 1.0.0</p>}

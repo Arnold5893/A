@@ -112,7 +112,7 @@ export function HabitsView(){
   });
  };
  return <div className="habits-view">
-  <div className="page-heading"><h1>习惯</h1><span className="spacer"/><button className="button primary" onClick={openCreate}><Plus size={15}/>新建习惯</button></div>
+  <div className="page-heading"><h1>习惯</h1><span className="spacer"/><button className="button" onClick={openCreate}><Plus size={15}/>新建习惯</button></div>
   <p className="muted habits-hint">共 {habits.length} 个习惯，{active} 个已启用</p>
   <HabitList className="habits-list" habits={sorted} update={update} onDeleteRequest={setPending} onReorder={reorder} onRequestCreate={openCreate}/>
   <Modal open={creating} onOpenChange={setCreating} title="新建习惯">

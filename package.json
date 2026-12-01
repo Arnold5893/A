@@ -96,5 +96,10 @@
   "author": {
     "name": "Guan",
     "email": "2307786059@qq.com"
+  },
+  "pnpm": {
+    "overrides": {
+      "cross-spawn": ">=7.1.0 <8"
+    }
   }
 }

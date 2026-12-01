@@ -18,7 +18,7 @@ export function localServices({port=3001,databaseUrl=process.env.DATABASE_URL,la
  // 若监视整个项目会让 tsx watch 反复重启 API，导致就绪检测超时。
  const start=launch??(kind=>spawn(process.execPath,kind==='database'?['scripts/local-db.mjs']:['--import','tsx','--watch','--watch-path=apps/api/src','--watch-preserve-output','apps/api/src/server.ts'],{stdio:kind==='database'?['inherit','inherit','inherit','ipc']:'inherit',windowsHide:true,env:{...process.env,PORT:String(port)}}));
  const alive=child=>child&&child.exitCode===null&&child.signalCode===null;
- const waitFor=async(check,child,label)=>{for(let i=0;i<100&&!stopping;i++){if(await check())return;if(child&&!alive(child))throw new Error(`${label}进程已退出`);await delay(200);}throw new Error(`${label}未就绪，请检查本地服务日志`);};
+ const waitFor=async(check,child,label)=>{for(let i=0;i<300&&!stopping;i++){if(await check())return;if(child&&!alive(child))throw new Error(`${label}进程已退出`);await delay(200);}throw new Error(`${label}未就绪，请检查本地服务日志`);};
  const ensure=()=>{
   if(pending)return pending;
   pending=(async()=>{
@@ -32,8 +32,11 @@ export function localServices({port=3001,databaseUrl=process.env.DATABASE_URL,la
    if(await ready())return;
    // A borrowed API may be reconnecting to PostgreSQL. Never kill another launcher's process.
    if(await portOpen(port)){
-    for(let i=0;i<10&&!stopping;i++){if(await ready())return;await delay(200);}
-    if(!alive(apiChild))throw new Error(`${port} 端口服务未就绪，将继续等待恢复`);
+     // 端口已占用：可能是上一次启动残留的实例，或本进程刚重启中的实例。
+     // 耐心等待它恢复，不要立刻判定失败。
+     log(`A：${port} 端口已占用，等待服务就绪…`);
+     for(let i=0;i<150&&!stopping;i++){if(await ready())return;await delay(200);}
+     if(!alive(apiChild))throw new Error(`${port} 端口服务未就绪，请检查是否有残留进程`);
    }
    if(stopping)return;
    if(alive(apiChild))await stopChild(apiChild);
