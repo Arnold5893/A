@@ -9,7 +9,7 @@ try{
  await expect(page.getByRole('button',{name:'Today',exact:true})).toBeVisible({timeout:30000});
  await page.evaluate(async()=>{
   const call=async(operation,input)=>(await window.aDesktop.request(operation,input)).data;
-  const document=await call('createNode',{kind:'document',title:'导出验收',useFolderTemplate:false});
+  const document=await call('createNode',{kind:'document',title:'导出验收'});
   const groupId=crypto.randomUUID();
   const paragraph=text=>({type:'paragraph',content:[{type:'text',text}]});
   const content={type:'doc',content:[{type:'heading',attrs:{level:2},content:[{type:'text',text:'导出标题'}]},{type:'columns',attrs:{nodeId:crypto.randomUUID()},content:[{type:'column',attrs:{width:6,nodeId:crypto.randomUUID()},content:[paragraph('左栏正文')]},{type:'column',attrs:{width:6,nodeId:crypto.randomUUID()},content:[{type:'table',content:[{type:'tableRow',content:[{type:'tableCell',content:[paragraph('表格内容')]}]}]}]}]},{type:'recordGroup',attrs:{groupId,nodeId:crypto.randomUUID()}},{type:'calendarView',attrs:{nodeId:crypto.randomUUID(),viewKey:crypto.randomUUID()}},{type:'paragraph'}]};

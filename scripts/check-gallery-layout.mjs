@@ -5,7 +5,7 @@ const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.
 try{
  const page=await app.firstWindow();
  await expect(page.getByRole('button',{name:'Today',exact:true})).toBeVisible({timeout:30000});
- await page.evaluate(async()=>{const boot=(await window.aDesktop.request('bootstrap')).data;const folder=boot.nodes.find(n=>n.title==='每日计划'&&n.kind==='folder');await window.aDesktop.request('createNode',{kind:'document',parentId:folder.id,title:'Test',useFolderTemplate:false});});
+ await page.evaluate(async()=>{const boot=(await window.aDesktop.request('bootstrap')).data;const folder=boot.nodes.find(n=>n.title==='每日计划'&&n.kind==='folder');await window.aDesktop.request('createNode',{kind:'document',parentId:folder.id,title:'Test'});});
  await page.reload();
  await page.locator('.file-tree .tree-label').filter({hasText:'每日计划'}).click();
  await expect(page.locator('.gallery-card')).toHaveCount(2);

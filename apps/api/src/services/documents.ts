@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { db, transact, type Tx } from '../db/index.js';
-import { activeNodeIds, emptyContent, fail, json, ownedNode, validateContent, walk } from './common.js';
+import { activeNodeIds, emptyContent, fail, json, ownedNode, validateContent } from './common.js';
 import { taskInclude, toDTO } from './scope.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
 import { defaultDocumentName } from './filename-prefix.js';
@@ -36,70 +36,61 @@ export async function syncReferences(tx: Tx, ownerId: string, documentId: string
   await tx.recordGroup.deleteMany({ where: { documentId, id: { notIn: groups.map(g => g.id) } } });
   await tx.document.update({ where: { nodeId: documentId }, data: { content: json(content) } });
 }
-export async function instantiate(tx: Tx, ownerId: string, blueprint: EditorNode, recordDate: string | null): Promise<EditorNode> {
-  const result = structuredClone(blueprint);
-  const pending: Promise<void>[] = [];
-  walk(result, n => {
-    if (n.attrs?.nodeId) n.attrs.nodeId = randomUUID();
-    if(n.type==='taskItem')n.attrs={...n.attrs,checked:false};
-    if (n.type === 'recordGroup') n.attrs = { ...n.attrs, nodeId: randomUUID(), groupId: randomUUID() };
-    if (n.type === 'taskBlueprint') {
-      const attrs = n.attrs ?? {}; const taskId = randomUUID();
-      pending.push(tx.task.create({ data: { id: taskId, ownerId, title: String(attrs.title ?? ''), recordDate, estimatedMinutes: typeof attrs.estimatedMinutes === 'number' ? attrs.estimatedMinutes : null, estimatedRaw: typeof attrs.estimatedRaw === 'string' ? attrs.estimatedRaw : null } }).then(async task => {
-        if (Array.isArray(attrs.tags)) for (const name of attrs.tags) { const tag = await tx.tag.upsert({ where: { ownerId_name: { ownerId, name: String(name) } }, create: { ownerId, name: String(name) }, update: {} }); await tx.taskTag.create({ data: { taskId: task.id, tagId: tag.id } }); }
-      }));
-      n.type = 'taskReference'; n.attrs = { nodeId: randomUUID(), taskId }; delete n.content;
+async function copyContent(tx: Tx, ownerId: string, source: EditorNode): Promise<EditorNode> {
+  const content = structuredClone(source);
+  const copies = new Map<string, string>();
+  const copy = async (node: EditorNode): Promise<void> => {
+    if (node.attrs?.nodeId) node.attrs.nodeId = randomUUID();
+    if (node.type === 'recordGroup') node.attrs = { ...node.attrs, nodeId: randomUUID(), groupId: randomUUID() };
+    if (node.type === 'taskList' && node.attrs) delete node.attrs.groupId;
+    if (node.type === 'taskItem') {
+      const task = node.attrs?.taskId ? await tx.task.findFirst({ where: { id: String(node.attrs.taskId), ownerId, deletedAt: null } }) : null;
+      node.attrs = { ...node.attrs, checked: false };
+      delete node.attrs.taskId;
+      if (task && node.content?.[0]?.type === 'paragraph') {
+        const paragraph = node.content[0];
+        if ((paragraph.content?.map(child => child.text ?? '').join('') ?? '') !== task.title) paragraph.content = task.title ? [{ type: 'text', text: task.title }] : [];
+      }
     }
-  });
-  await Promise.all(pending); return result;
+    if (node.type === 'taskReference') {
+      const originalId = String(node.attrs?.taskId);
+      let taskId = copies.get(originalId);
+      if (!taskId) {
+        const original = await tx.task.findFirst({ where: { id: originalId, ownerId, deletedAt: null }, include: { tags: { include: { tag: true } } } });
+        if (!original) return;
+        const task = await tx.task.create({ data: { ownerId, title: original.title, estimatedMinutes: original.estimatedMinutes, estimatedRaw: original.estimatedRaw } });
+        taskId = task.id;
+        copies.set(originalId, taskId);
+        for (const tag of original.tags) await tx.taskTag.create({ data: { taskId, tagId: tag.tagId } });
+      }
+      node.attrs = { nodeId: randomUUID(), taskId };
+    }
+    if (node.content) {
+      const children: EditorNode[] = [];
+      for (const child of node.content) {
+        if (child.type === 'taskReference' && !await tx.task.findFirst({ where: { id: String(child.attrs?.taskId), ownerId, deletedAt: null } })) continue;
+        await copy(child);
+        children.push(child);
+      }
+      node.content = children;
+    }
+  };
+  await copy(content);
+  return content;
 }
-export async function blueprintOf(tx: Tx, ownerId: string, content: EditorNode, forTemplate = false) {
-  const result = structuredClone(content); const ids: string[] = [];
-  walk(result, n => { if (n.type === 'taskReference'||n.type==='taskItem'&&n.attrs?.taskId) ids.push(String(n.attrs?.taskId)); });
-  const groupIds:string[]=[];walk(result,n=>{if(n.type==='recordGroup')groupIds.push(String(n.attrs?.groupId));});const groups=await tx.recordGroup.findMany({where:{id:{in:groupIds},document:{node:{ownerId}}}});walk(result,n=>{if(n.type==='recordGroup'){const group=groups.find(g=>g.id===n.attrs?.groupId);if(group)n.attrs={...n.attrs,calendarEnabled:group.calendarEnabled,recordsEnabled:group.recordsEnabled};}});
-  const tasks = await tx.task.findMany({ where: { ownerId, id: { in: ids }, deletedAt: null }, include: { tags: { include: { tag: true } } } });
-  const prune = (node: EditorNode) => { if (node.content) node.content = node.content.filter(n => n.type !== 'taskReference' || tasks.some(t => t.id === n.attrs?.taskId && (!forTemplate || !t.habitId))); node.content?.forEach(prune); };
-  prune(result);
-  walk(result, n => { if (n.type === 'taskReference') { const t = tasks.find(t => t.id === n.attrs?.taskId); n.type = 'taskBlueprint'; n.attrs = { title: t?.title ?? '', estimatedMinutes: t?.estimatedMinutes ?? null, estimatedRaw: t?.estimatedRaw ?? null, tags: t?.tags.map(t => t.tag.name) ?? [] }; } });
-  walk(result,n=>{if(n.type==='taskList'&&n.attrs){delete n.attrs.groupId;delete n.attrs.nodeId;}if(n.type==='taskItem'&&n.attrs){const task=tasks.find(task=>task.id===n.attrs?.taskId);delete n.attrs.taskId;delete n.attrs.nodeId;n.attrs.checked=false;if(task&&n.content?.[0]?.type==='paragraph'){const paragraph=n.content[0];const current=paragraph.content?.map(child=>child.text??'').join('')??'';if(current!==task.title)paragraph.content=task.title?[{type:'text',text:task.title}]:[];}}});
-  return result;
-}
-export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: string; parentId?: string | null; title?: string; recordDate?: string | null; useFolderTemplate?: boolean; templateId?: string; suppressConnections?:boolean }) {
+export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: string; parentId?: string | null; title?: string;  suppressConnections?:boolean }) {
   if(input.kind==='document'&&!input.parentId){const folder=await tx.node.findFirst({where:{ownerId,kind:'folder',parentId:null,title:'文档',deletedAt:null}});if(!folder)fail('NO_FOLDER','请先创建或选择文件夹');input={...input,parentId:folder.id};}
   if (input.parentId && (await ownedNode(tx, ownerId, input.parentId)).kind !== 'folder') fail('NOT_FOLDER','只能在文件夹内创建内容');
   const folder = input.parentId ? await tx.folderSetting.findUnique({ where: { nodeId: input.parentId } }) : null;
-  const templateId = input.templateId ?? (input.useFolderTemplate !== false && folder?.templateEnabled ? folder.defaultTemplateId : null);
-  const tpl = input.kind === 'document' && templateId ? await tx.template.findFirst({ where: { id: templateId, ownerId } }) : null;
-  if (input.templateId && !tpl) fail('NOT_FOUND', '模板不存在', 404);
   const node = await tx.node.create({ data: { ownerId, kind: input.kind, parentId: input.parentId, title: input.title ?? (input.kind === 'folder' ? '新文件夹' : defaultDocumentName(null,today((await tx.user.findUniqueOrThrow({where:{id:ownerId}})).timezone),folder)), position: Date.now() } });
   if (input.kind === 'folder') await tx.folderSetting.create({ data: { nodeId: node.id } });
   else {
-    const date = input.recordDate ?? null;
-    const content = tpl ? await instantiate(tx, ownerId, tpl.blueprint as unknown as EditorNode, date) : emptyContent();
-    await tx.document.create({ data: { nodeId: node.id, content: json(content), includeHabits: tpl?.includeHabitsDefault ?? false, calendarDefault: tpl?.calendarDefault ?? false, recordsDefault: tpl?.recordsDefault ?? false,calendarBase:tpl?.calendarDefault??false,recordsBase:tpl?.recordsDefault??false, templateOriginId: tpl?.id } });
+    await tx.document.create({ data: { nodeId: node.id, content: json(emptyContent()) } });
     if(input.suppressConnections)await tx.nodeConnection.create({data:{nodeId:node.id,calendar:false,records:false}});
     await applyConnections(tx,ownerId,node.id);
   }
   return node;
 }
-/**
- * 打开模板编辑文档。
- * 同一模板只保留一个编辑文档：已存在则直接返回（内容含上次修改），不存在才创建。
- * 该文档保存时通过 templateOriginId 回写 Template.blueprint。
- */
-export async function ensureTemplateEditor(ownerId: string, templateId: string) {
-  return transact(ownerId, async tx => {
-    const tpl = await tx.template.findFirst({ where: { id: templateId, ownerId } });
-    if (!tpl) fail('NOT_FOUND', '模板不存在', 404);
-    const existing = await tx.document.findFirst({
-      where: { templateOriginId: templateId, node: { ownerId, kind: 'document', deletedAt: null } },
-      include: { node: true },
-    });
-    if (existing) return existing.node;
-    return createNodeIn(tx, ownerId, { kind: 'document', title: `${tpl.name} · 编辑模板`, templateId });
-  });
-}
-
 export const createNode = (ownerId: string, input: Parameters<typeof createNodeIn>[2]) => transact(ownerId, tx => createNodeIn(tx, ownerId, input));
 export const getDocument=(ownerId:string,id:string)=>getDocumentIn(db,ownerId,id);
 export async function getDocumentIn(tx:Tx,ownerId: string, id: string) {
@@ -129,15 +120,6 @@ export async function saveDocument(ownerId: string, id: string, content: unknown
     for(const ref of previousHabitRefs)if(!currentRefs.has(ref.taskId))excluded.add(ref.taskId);
     for(const taskId of currentRefs)excluded.delete(taskId);
     if(excluded.size||priorExclusions)await tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey}},create:{ownerId,contextKey,settings:{taskIds:[...excluded]}},update:{settings:{taskIds:[...excluded]}}});
-    // 模板编辑文档：保存时把内容写回模板，保证“编辑模板”真的修改模板本身
-    const editing = await tx.document.findUnique({ where: { nodeId: id }, select: { templateOriginId: true } });
-    if (editing?.templateOriginId) {
-      const blueprint = await blueprintOf(tx, ownerId, clean as unknown as EditorNode, true);
-      await tx.template.updateMany({
-        where: { id: editing.templateOriginId, ownerId },
-        data: { blueprint: json(blueprint), version: { increment: 1 } },
-      });
-    }
     if (clientMutationId) await tx.documentMutation.create({ data: { documentId: id, ownerId, clientMutationId, version: expectedVersion + 1, contentHash } });
     return getDocumentIn(tx,ownerId,id);
   });
@@ -156,8 +138,8 @@ export async function trashNode(ownerId: string, id: string, restore = false) {
 }
 export async function duplicateDocument(ownerId: string, id: string) {
   return transact(ownerId, async tx => { const node = await ownedNode(tx, ownerId, id); const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: id } });
-    const copy = await createNodeIn(tx, ownerId, { kind: 'document', parentId: node.parentId, title: `${node.title}（副本）`, useFolderTemplate: false });
-    const content = await instantiate(tx, ownerId, await blueprintOf(tx, ownerId, doc.content as unknown as EditorNode), null);
+    const copy = await createNodeIn(tx, ownerId, { kind: 'document', parentId: node.parentId, title: `${node.title}（副本）` });
+    const content = await copyContent(tx, ownerId, doc.content as unknown as EditorNode);
     await tx.document.update({ where: { nodeId: copy.id }, data: { content: json(content), calendarDefault: doc.calendarDefault, recordsDefault: doc.recordsDefault,calendarBase:doc.calendarDefault,recordsBase:doc.recordsDefault, includeHabits: false } });
     await syncReferences(tx, ownerId, copy.id, content);await applyConnections(tx,ownerId,copy.id); return copy;
   });

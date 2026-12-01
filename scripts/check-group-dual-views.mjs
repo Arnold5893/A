@@ -17,7 +17,7 @@ try{
  await request('saveDocument',{id,content,schemaVersion:1,expectedVersion:doc.version,clientMutationId:randomUUID()});doc=await request('document',{id});
  await request('createTask',{id:randomUUID(),nodeId:randomUUID(),documentId:id,groupId:secondId,title:'另一个组的事项',expectedDocumentVersion:doc.version});
  await request('documentSettings',{id,groups:[{id:groupId,calendarEnabled:false,recordsEnabled:true},{id:secondId,calendarEnabled:true,recordsEnabled:false}]});
- const boot=await request('bootstrap');const other=await request('createNode',{kind:'document',parentId:boot.settings.dailyPlanFolderId,title:'其他文档仍引用',useFolderTemplate:false});const otherDoc=await request('document',{id:other.id});
+ const boot=await request('bootstrap');const other=await request('createNode',{kind:'document',parentId:boot.settings.dailyPlanFolderId,title:'其他文档仍引用'});const otherDoc=await request('document',{id:other.id});
  await request('saveDocument',{id:other.id,expectedVersion:otherDoc.version,schemaVersion:1,clientMutationId:randomUUID(),content:{type:'doc',content:[{type:'recordGroup',attrs:{nodeId:randomUUID(),groupId:randomUUID()},content:[{type:'taskReference',attrs:{nodeId:randomUUID(),taskId:first}}]},{type:'paragraph'}]}});
  const membership=async()=>({calendar:(await request('calendar')).map(t=>t.id).sort(),records:(await request('records')).map(t=>t.id).sort(),groups:(await request('document',{id})).groups.map(g=>({id:g.id,calendar:g.calendarEnabled,records:g.recordsEnabled})).sort((a,b)=>a.id.localeCompare(b.id))});
  const before=await membership();doc=await request('document',{id});const ids=doc.groups.find(g=>g.id===groupId).taskIds??doc.content.content.find(n=>n.type==='recordGroup').content.map(n=>n.attrs.taskId);

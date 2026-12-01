@@ -5,7 +5,7 @@ export const recordDate = z.string().refine(v => { try { return dateOnly(v) === 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export interface EditorNode { type: string; attrs?: Record<string, Json>; text?: string; marks?: { type: string; attrs?: Record<string, Json> }[]; content?: EditorNode[] }
 export interface NodeConnections {calendar:boolean;records:boolean;calendarOverride:boolean|null;recordsOverride:boolean|null}
-export interface TreeNode { connections?:NodeConnections; id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; defaultTemplateId: string | null; templateEnabled: boolean;prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
+export interface TreeNode { createdAt?:string;planDate?:string|null; connections?:NodeConnections; id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
 export interface TimeEntryDTO { id: string; durationSeconds: number | null; rawText: string | null; note: string; startedAt: string | null; endedAt: string | null }
 export interface TaskDTO {
   id: string; title: string; recordDate: string | null; scheduledStart: string | null; scheduledEnd: string | null;
@@ -16,13 +16,12 @@ export interface TaskDTO {
 }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
 export interface TodayDTO { documentId:string|null;reason:'deleted'|'missing'|null;restoreNodeIds:string[] }
-export interface DocumentDTO { nodeId: string; templateOriginId?: string | null; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
+export interface DocumentDTO { nodeId: string; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
 export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; tags: string[] }
-export interface TemplateDTO { id: string; name: string }
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
-export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; templates: TemplateDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null; dailyTemplateId?:string|null }; sharedWithMe: { ownerId: string; name: string }[] }
+export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
 export const taskPatch = z.object({
   expectedVersion: z.number().int().positive(), title: z.string().max(10000).optional(), recordDate: recordDate.nullable().optional(),
   completed: z.boolean().nullable().optional(), estimatedMinutes: z.number().nonnegative().nullable().optional(), estimatedRaw: z.string().max(200).nullable().optional(),
@@ -49,7 +48,7 @@ export const operations = {
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
   documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
-  folderSettings: ['PATCH', '/folders/:id/settings'], templates: ['GET', '/templates'], saveTemplate: ['POST', '/templates'], updateTemplate: ['PATCH', '/templates/:id'], editTemplate: ['POST', '/templates/:id/edit'],
+  folderSettings: ['PATCH', '/folders/:id/settings'],
   permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'],
   habitMaintenance: ['POST','/habits/maintenance-document'],
   ensureDaily: ['POST', '/daily-plans/ensure'], ensureHabits: ['POST', '/documents/:id/habits/ensure'], habitOccurrences: ['GET', '/habit-occurrences'], habits: ['GET', '/habits'], createHabit: ['POST', '/habits'], updateHabit: ['PATCH', '/habits/:id'], reorderHabits: ['POST', '/habits/reorder'], suppressHabit: ['POST', '/habit-occurrences/:id/suppress'], restoreHabit: ['POST', '/habit-occurrences/:id/restore'],

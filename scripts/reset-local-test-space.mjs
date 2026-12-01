@@ -3,7 +3,7 @@ import pg from 'pg';
 import { mkdir, writeFile } from 'node:fs/promises';
 const url=new URL(process.env.DATABASE_URL);
 if(!['localhost','127.0.0.1'].includes(url.hostname)||url.pathname!=='/daylight')throw new Error('仅允许重置 localhost/daylight 测试业务空间');
-const tables=['UserSetting','Node','Document','FolderSetting','Template','RecordGroup','DocumentTask','Task','TimeEntry','HabitDefinition','HabitOccurrence','Tag','TaskTag','CustomField','ViewPreference','ShareGrant','Comment','ImportReceipt','DailyPlanIndex','DocumentMutation'];
+const tables=['UserSetting','Node','Document','FolderSetting','RecordGroup','DocumentTask','Task','TimeEntry','HabitDefinition','HabitOccurrence','Tag','TaskTag','CustomField','ViewPreference','ShareGrant','Comment','ImportReceipt','DailyPlanIndex','DocumentMutation'];
 const client=new pg.Client({connectionString:process.env.DATABASE_URL});await client.connect();
 try{
  const snapshot={};

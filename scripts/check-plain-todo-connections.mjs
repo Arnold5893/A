@@ -5,7 +5,7 @@ const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.
 try{
  const page=await app.firstWindow();await expect(page.getByRole('button',{name:'Today',exact:true})).toBeVisible({timeout:30000});
  const request=(operation,input)=>page.evaluate(async({operation,input})=>(await window.aDesktop.request(operation,input)).data,{operation,input});
- const root=await request('createNode',{kind:'folder',title:'待办连接文件夹'}),sub=await request('createNode',{kind:'folder',parentId:root.id,title:'递归子文件夹'}),node=await request('createNode',{kind:'document',parentId:sub.id,title:'普通待办端到端',useFolderTemplate:false});
+ const root=await request('createNode',{kind:'folder',title:'待办连接文件夹'}),sub=await request('createNode',{kind:'folder',parentId:root.id,title:'递归子文件夹'}),node=await request('createNode',{kind:'document',parentId:sub.id,title:'普通待办端到端'});
  await page.reload();await expect(page.getByRole('button',{name:'Today',exact:true})).toBeVisible();
  await page.keyboard.press('Control+k');await page.getByRole('button',{name:node.title,exact:true}).click();
  let body=page.getByLabel('文档正文',{exact:true});await body.click({button:'right',position:{x:60,y:20}});await page.getByRole('button',{name:'待办事项',exact:true}).click();

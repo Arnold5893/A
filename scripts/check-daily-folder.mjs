@@ -1,0 +1,45 @@
+import { _electron as electron, expect } from '@playwright/test';
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { addDays, subMonths, format, parseISO } from 'date-fns';
+const profile=resolve('.local/daily-folder-'+randomUUID());
+if(process.env.A_TEST_SERVER){await mkdir(profile,{recursive:true});await writeFile(resolve(profile,'config.json'),JSON.stringify({serverUrl:process.env.A_TEST_SERVER}));}
+const launch=()=>electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:profile}});let app=await launch();
+try{
+ let page=await app.firstWindow();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible({timeout:30000});
+ const request=(operation,input)=>page.evaluate(async({operation,input})=>(await window.aDesktop.request(operation,input)).data,{operation,input});
+ const date=await page.locator('.today-date-control .date-trigger').innerText(),month=date.slice(0,7),year=date.slice(0,4);const initial=await request('bootstrap'),folderId=initial.settings.dailyPlanFolderId;
+ const priorMonth=format(subMonths(parseISO(date),1),'yyyy-MM'),firstDate=priorMonth+'-10',lastDate=priorMonth+'-20',oldYear=String(Number(year)-1);
+ const a=await request('ensureDaily',{date:firstDate}),b=await request('ensureDaily',{date:lastDate}),old=await request('ensureDaily',{date:oldYear+'-02-03'});
+ const folder=()=>page.locator('.file-tree [data-node-id="'+folderId+'"] .tree-label');
+ await page.reload();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();await folder().click();await expect(page.locator('.daily-folder')).toBeVisible();
+ await expect(page.locator('.view-tabs').getByRole('button',{name:'列表',exact:true})).toHaveClass(/selected/);
+ const current=()=>page.locator(`[data-month="${month}"]`),prior=()=>page.locator(`[data-month="${priorMonth}"]`),older=()=>page.locator(`[data-year="${oldYear}"]`);
+ await expect(current().getByRole('button',{expanded:true}).first()).toContainText('1篇');await expect(current().locator('[data-document-id]')).toHaveCount(1);
+ await expect(prior().getByRole('button',{expanded:false}).first()).toContainText('2篇');await expect(older().getByRole('button',{expanded:false}).first()).toBeVisible();await expect(older().locator('[data-month]')).toHaveCount(0);
+ if(process.env.A_CAPTURE_SCREENSHOT)await page.screenshot({path:process.env.A_CAPTURE_SCREENSHOT});
+ await prior().getByRole('button',{expanded:false}).first().click();expect(await prior().locator('[data-document-id]').evaluateAll(items=>items.map(item=>item.dataset.documentId))).toEqual([b.documentId,a.documentId]);
+ await older().getByRole('button',{expanded:false}).first().click();const oldMonth=()=>page.locator(`[data-month="${oldYear}-02"]`);await oldMonth().getByRole('button',{expanded:false}).click();await expect(oldMonth().locator('[data-document-id]')).toHaveCount(1);
+ await request('updateNode',{id:old.documentId,title:'今天修改的去年计划'});await page.reload();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();await folder().click();await expect(oldMonth().locator(`[data-document-id="${old.documentId}"]`)).toBeVisible();await expect(current().locator(`[data-document-id="${old.documentId}"]`)).toHaveCount(0);
+ const snapshot=async()=>{const state=await request('bootstrap');return{nodes:state.nodes.map(node=>({id:node.id,parentId:node.parentId,connections:node.connections})).sort((a,b)=>a.id.localeCompare(b.id)),records:(await request('records')).map(task=>task.id).sort(),calendar:(await request('calendar')).map(task=>task.id).sort(),shares:await request('shares')};};
+ const before=await snapshot();
+ await page.getByRole('button',{name:'筛选文档',exact:true}).click();const picker=page.getByRole('dialog',{name:'文档日期筛选',exact:true});await picker.getByRole('button',{name:'筛选上个月',exact:true}).click();await picker.getByRole('button',{name:lastDate,exact:true}).click();await picker.getByRole('button',{name:lastDate,exact:true}).click();await expect(page.locator('.daily-folder [data-document-id]')).toHaveCount(1);await expect(page.locator('.plan-month')).toHaveCount(1);await picker.getByRole('button',{name:'清除筛选',exact:true}).click();await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'搜索文档',exact:true}).click();await page.getByLabel('搜索每日计划文档',{exact:true}).fill('今天修改的去年计划');await expect(page.locator('.daily-folder [data-document-id]')).toHaveCount(1);await page.getByRole('button',{name:'关闭文档搜索',exact:true}).click();
+ await current().getByRole('button',{expanded:true}).first().click();await oldMonth().locator('[data-document-id]').click();await expect(page.getByLabel('文档标题',{exact:true})).toHaveValue('今天修改的去年计划');await page.locator('.breadcrumbs').getByRole('button',{name:'每日计划',exact:true}).click();await expect(current().getByRole('button',{expanded:false}).first()).toBeVisible();
+ expect(await snapshot()).toEqual(before);await expect(page.getByRole('button',{name:'删除月份',exact:true})).toHaveCount(0);
+ // Unindexed documents use creation date. Their names do not supply business dates.
+ const manual=await request('createNode',{kind:'document',parentId:folderId,title:'2020-01-01 假日期标题'});
+ for(let i=0;i<24;i++)await request('createNode',{kind:'document',parentId:folderId,title:'滚动文档 '+String(i).padStart(2,'0')});
+ await page.reload();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();await folder().click();await current().getByRole('button',{expanded:false}).first().click();await expect(current().locator(`[data-document-id="${manual.id}"]`)).toBeVisible();
+ const listCanvas=page.locator('.canvas');await listCanvas.evaluate(element=>{element.scrollTop=450;});await expect.poll(()=>listCanvas.evaluate(element=>element.scrollTop)).toBeGreaterThan(350);
+ const visibleListId=await page.locator('.compact-plan-list [data-document-id]').evaluateAll(elements=>{const bounds=document.querySelector('.canvas').getBoundingClientRect();return elements.find(element=>{const box=element.getBoundingClientRect();return box.top>=bounds.top+10&&box.bottom<bounds.bottom-10;})?.dataset.documentId;});if(!visibleListId)throw Error('No visible list row after scrolling');const listPosition=await listCanvas.evaluate(element=>element.scrollTop);
+ await page.locator(`[data-document-id="${visibleListId}"]`).click();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();await page.locator('.breadcrumbs').getByRole('button',{name:'每日计划',exact:true}).click();await expect(current().getByRole('button',{expanded:true}).first()).toBeAttached();await expect.poll(async()=>Math.abs((await listCanvas.evaluate(element=>element.scrollTop))-listPosition)).toBeLessThan(3);
+ await page.locator('.view-tabs').getByRole('button',{name:'画廊',exact:true}).click();await page.getByRole('button',{name:'分组',exact:true}).click();await page.getByRole('button',{name:'不分组',exact:true}).click();await expect(page.locator('.plan-time-groups')).toHaveCount(0);await expect(page.locator('.gallery-card')).toHaveCount(29);
+ const canvas=page.locator('.canvas');await canvas.evaluate(element=>{element.scrollTop=500;});await expect.poll(()=>canvas.evaluate(element=>element.scrollTop)).toBeGreaterThan(400);
+ const visibleId=await page.locator('.gallery-card').evaluateAll(elements=>{const canvas=document.querySelector('.canvas').getBoundingClientRect();return elements.find(element=>{const box=element.getBoundingClientRect();return box.top>=canvas.top+10&&box.bottom<canvas.bottom-10;})?.dataset.documentId;});if(!visibleId)throw Error('No visible gallery card after scrolling');
+ const scrollTop=await canvas.evaluate(element=>element.scrollTop);await page.locator(`[data-document-id="${visibleId}"]`).click();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible();await page.locator('.breadcrumbs').getByRole('button',{name:'每日计划',exact:true}).click();await expect(page.locator('.gallery-card')).toHaveCount(29);await expect.poll(async()=>Math.abs((await canvas.evaluate(element=>element.scrollTop))-scrollTop)).toBeLessThan(3);
+ await app.close();app=await launch();page=await app.firstWindow();await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible({timeout:30000});await folder().click();await expect(page.locator('.view-tabs').getByRole('button',{name:'画廊',exact:true})).toHaveClass(/selected/);await expect(page.locator('.plan-time-groups')).toHaveCount(0);
+ const regular=initial.nodes.find(node=>node.kind==='folder'&&node.title==='文档');await page.locator(`[data-node-id="${regular.id}"] .tree-label`).click();await expect(page.locator('.daily-folder')).toHaveCount(0);await expect(page.locator('.plan-group-heading')).toHaveCount(0);
+ console.log('PASS: compact date groups, current month open/other month and older year folded, true date descending, edit does not move year, inline month/year expansion, filters/search, no ownership/connection/share changes, gallery/grouping/collapse persistence, return scroll, normal folder unchanged');
+}finally{await app.close();}

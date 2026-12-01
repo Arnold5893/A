@@ -9,7 +9,7 @@ try{
   const request=async(operation,input)=>(await window.aDesktop.request(operation,input)).data;
   const a=await request('createNode',{kind:'folder',title:'测试源文件夹'});
   const b=await request('createNode',{kind:'folder',title:'测试目标文件夹'});
-  const file=await request('createNode',{kind:'document',parentId:a.id,title:'待移动文档',useFolderTemplate:false});
+  const file=await request('createNode',{kind:'document',parentId:a.id,title:'待移动文档'});
   return {a:a.id,b:b.id,file:file.id};
  });
  await page.reload();

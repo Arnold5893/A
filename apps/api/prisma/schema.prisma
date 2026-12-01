@@ -59,8 +59,6 @@ model Verification {
 model UserSetting {
   ownerId String @id
   dailyPlanFolderId String?
-  templateCalendarDefault Boolean @default(false)
-  templateRecordsDefault Boolean @default(false)
   initialized Boolean @default(false)
 }
 model Node {
@@ -91,7 +89,6 @@ model Document {
   recordsDefault Boolean @default(false)
   calendarBase Boolean @default(false)
   recordsBase Boolean @default(false)
-  templateOriginId String?
   importMetadata Json?
   groups RecordGroup[]
   references DocumentTask[]
@@ -100,8 +97,6 @@ model FolderSetting {
   nodeId String @id
   node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   view String @default("gallery")
-  defaultTemplateId String?
-  templateEnabled Boolean @default(false)
   prefixMode String @default("none")
   prefixText String @default("")
 }
@@ -110,16 +105,6 @@ model NodeConnection {
   node Node @relation(fields:[nodeId],references:[id],onDelete:Cascade)
   calendar Boolean?
   records Boolean?
-}
-model Template {
-  id String @id @default(uuid())
-  ownerId String
-  name String
-  blueprint Json
-  version Int @default(1)
-  calendarDefault Boolean @default(false)
-  recordsDefault Boolean @default(false)
-  includeHabitsDefault Boolean @default(false)
 }
 model RecordGroup {
   id String @id @default(uuid())
@@ -279,10 +264,9 @@ model ImportReceipt {
 model DailyPlanIndex {
   ownerId String
   folderId String
-  templateId String
   recordDate String
   documentId String @unique
-  @@id([ownerId, templateId, recordDate])
+  @@id([ownerId, recordDate])
 }
 model DocumentMutation {
   documentId String

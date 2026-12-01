@@ -3,20 +3,17 @@ import { transact, type Tx } from '../db/index.js';
 import { defaultDocumentName } from './filename-prefix.js';
 import { today } from '../../../../packages/date/index.js';
 import { createNodeIn, syncReferences } from './documents.js';
-import { activeNodeIds, emptyContent, fail, json, ownedNode } from './common.js';
+import { activeNodeIds, fail, ownedNode } from './common.js';
+import { applyConnections } from './connections.js';
 import { insertReference } from './tasks.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
 export async function initialize(ownerId: string) {
   return transact(ownerId, async tx => {
     const setting = await tx.userSetting.findUnique({ where: { ownerId } }); if (setting?.initialized) return setting;
     const plan = await createNodeIn(tx, ownerId, { kind: 'folder', title: '每日计划' });
-    const docs = await createNodeIn(tx, ownerId, { kind: 'folder', title: '文档' });
+    await createNodeIn(tx, ownerId, { kind: 'folder', title: '文档' });
     await createNodeIn(tx, ownerId, { kind: 'folder', title: '随笔' });
-    const dailyTemplate = await tx.template.create({ data: { ownerId, name: 'Daily Plan', blueprint: json({ type: 'doc', content: [{ type: 'recordGroup', attrs: { nodeId: randomUUID(), groupId: randomUUID(), presentation: 'todo' }, content: [] }, { type: 'paragraph' }] }), calendarDefault: true, recordsDefault:true, includeHabitsDefault: true } });
-    await tx.viewPreference.create({data:{ownerId,contextKey:'daily-default-template',settings:{templateId:dailyTemplate.id}}});
-    const plain = await tx.template.create({ data: { ownerId, name: '普通文档', blueprint: json(emptyContent()) } });
-    await tx.folderSetting.update({ where: { nodeId: plan.id }, data: { templateEnabled: true, defaultTemplateId: dailyTemplate.id, prefixMode:'date' } });
-    await tx.folderSetting.update({ where: { nodeId: docs.id }, data: { templateEnabled: true, defaultTemplateId: plain.id } });
+    await tx.folderSetting.update({ where: { nodeId: plan.id }, data: { prefixMode: 'date' } });
     const user = await tx.user.findUniqueOrThrow({ where: { id: ownerId } });
     await tx.habitDefinition.createMany({ data: ['健身', '工作日报', '记账'].map(title => ({ ownerId, title, activeFrom: today(user.timezone) })) });
     return tx.userSetting.upsert({ where: { ownerId }, create: { ownerId, dailyPlanFolderId: plan.id, initialized: true }, update: { dailyPlanFolderId: plan.id, initialized: true } });
@@ -50,26 +47,26 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
     if (occurrence.taskId && !(await tx.documentTask.findUnique({ where: { documentId_taskId: { documentId, taskId: occurrence.taskId } } }))) await insertReference(tx, ownerId, documentId, group.id, occurrence.taskId);
   }
 }
-export async function ensureDaily(ownerId: string, date: string, folderId?: string, requestedTemplateId?:string) {
+export async function ensureDaily(ownerId: string, date: string, folderId?: string) {
  await initialize(ownerId);
- return transact(ownerId,tx=>ensureDailyIn(tx,ownerId,date,folderId,requestedTemplateId));
+ return transact(ownerId,tx=>ensureDailyIn(tx,ownerId,date,folderId));
 }
-export async function ensureDailyIn(tx:Tx,ownerId:string,date:string,folderId?:string,requestedTemplateId?:string,replaceDeleted=false){
+export async function ensureDailyIn(tx:Tx,ownerId:string,date:string,folderId?:string,replaceDeleted=false){
   const setting=await tx.userSetting.findUniqueOrThrow({where:{ownerId}});
   const folder=folderId??setting.dailyPlanFolderId;
   if(!folder)fail('NO_FOLDER','请在设置中选择每日计划文件夹');
   const node=await ownedNode(tx,ownerId,folder);if(node.kind!=='folder')fail('NOT_FOLDER','请选择文件夹');
   const folderSettings=await tx.folderSetting.findUniqueOrThrow({where:{nodeId:folder}});
-  const defaultPreference=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:'daily-default-template'}}});const defaultId=(defaultPreference?.settings as {templateId?:string}|undefined)?.templateId;
-  const template=requestedTemplateId||defaultId?await tx.template.findFirst({where:{id:requestedTemplateId??defaultId,ownerId}}):await tx.template.findFirst({where:{ownerId,name:'Daily Plan'}});
-  if(!template)fail('NO_TEMPLATE','每日模板不可用，请在设置中选择每日模板',404);
-  const key={ownerId,templateId:template.id,recordDate:date};
-  let index=await tx.dailyPlanIndex.findUnique({where:{ownerId_templateId_recordDate:key}});
-  if(index&&replaceDeleted&&!(await activeNodeIds(tx,ownerId)).has(index.documentId)){await tx.dailyPlanIndex.delete({where:{ownerId_templateId_recordDate:key}});index=null;}
+  const key={ownerId,recordDate:date};
+  let index=await tx.dailyPlanIndex.findUnique({where:{ownerId_recordDate:key}});
+  if(index&&replaceDeleted&&!(await activeNodeIds(tx,ownerId)).has(index.documentId)){await tx.dailyPlanIndex.delete({where:{ownerId_recordDate:key}});index=null;}
   if(index){await ownedNode(tx,ownerId,index.documentId);}
   else{
-   const title=defaultDocumentName(template.name,date,folderSettings);
-   const document=await createNodeIn(tx,ownerId,{kind:'document',parentId:folder,title,templateId:template.id,recordDate:date});
+   const title=defaultDocumentName(null,date,folderSettings);
+   const document=await createNodeIn(tx,ownerId,{kind:'document',parentId:folder,title});
+   await tx.document.update({where:{nodeId:document.id},data:{includeHabits:true,calendarBase:true,recordsBase:true,calendarDefault:true,recordsDefault:true}});
+   await syncReferences(tx,ownerId,document.id,{type:'doc',content:[{type:'recordGroup',attrs:{nodeId:randomUUID(),groupId:randomUUID(),presentation:'todo'},content:[]},{type:'paragraph'}]});
+   await applyConnections(tx,ownerId,document.id);
    index=await tx.dailyPlanIndex.create({data:{...key,folderId:folder,documentId:document.id}});
   }
   await ensureHabitsIn(tx,ownerId,index.documentId);

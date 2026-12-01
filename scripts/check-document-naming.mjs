@@ -15,8 +15,8 @@ try{
  await row.click({button:'right'});await page.locator('.context-card').getByRole('button',{name:'新建文档',exact:true}).click();await check();
  await title.fill('手动命名 · 未命名');await title.press('Tab');await expect.poll(async()=>(await request('bootstrap')).nodes.find(n=>n.id===createdIds[0]).title).toBe('手动命名 · 未命名');
  const back=async()=>{await page.locator('.breadcrumbs').getByRole('button',{name:folder.title,exact:true}).click();await expect(page.locator('.folder-page')).toBeVisible();};
- await back();await page.locator('.gallery-new').click();await check();
- await back();await page.locator('.folder-page').getByRole('button',{name:'新建',exact:true}).click();await page.getByRole('button',{name:'空白文档',exact:true}).click();await check();
+ await back();await page.locator('.folder-list-item.new').click();await check();
+ await back();await page.locator('.folder-page').getByRole('button',{name:'新建',exact:true}).click();await page.getByRole('button',{name:'新建文档',exact:true}).click();await check();
  await back();await page.getByRole('button',{name:'列表',exact:true}).click();await page.getByRole('button',{name:'+ 新文档',exact:true}).click();await check();
  await page.screenshot({path:'docs/screenshots/date-only-document-name.png'});
  await page.getByRole('button',{name:'Today',exact:true}).click();await expect(title).toHaveValue(todayTitle);

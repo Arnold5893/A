@@ -13,7 +13,7 @@ export async function ensureHabitMaintenance(ownerId:string){
   let node=id&&active.has(id)?await tx.node.findFirst({where:{id,ownerId,kind:'document'}}):null;
   if(!node){
    const folder=await tx.node.findFirst({where:{ownerId,kind:'folder',title:'文档',deletedAt:null}});
-   node=await createNodeIn(tx,ownerId,{kind:'document',title:'习惯维护',parentId:folder?.id,useFolderTemplate:false});
+   node=await createNodeIn(tx,ownerId,{kind:'document',title:'习惯维护',parentId:folder?.id});
    await tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey:'habit-maintenance'}},create:{ownerId,contextKey:'habit-maintenance',settings:{documentId:node.id}},update:{settings:{documentId:node.id}}});
   }
   const document=await tx.document.findUniqueOrThrow({where:{nodeId:node.id}});

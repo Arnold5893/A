@@ -10,7 +10,7 @@ import { api, patchTask, queryClient, useApp } from '../../lib/api';
 
 function TodoView({node,editor,getPos,updateAttributes}:NodeViewProps){
  const {notify}=useApp();const taskId=node.attrs.taskId as string|null;
- const query=useQuery<TaskDTO|null>({queryKey:['task',taskId??node.attrs.nodeId],queryFn:()=>api<TaskDTO>('task',{id:taskId}),enabled:!!taskId,initialData:taskId?queryClient.getQueryData<TaskDTO>(['task',taskId]):undefined});
+ const query=useQuery<TaskDTO|null>({queryKey:['task',taskId??node.attrs.nodeId],queryFn:()=>api<TaskDTO>('task',{id:taskId}),enabled:!!taskId&&queryClient.getQueryData(['task',taskId])!==null,initialData:taskId?queryClient.getQueryData<TaskDTO>(['task',taskId]):undefined});
  const task=query.data;const paragraph=node.firstChild;const title=paragraph?.type.name==='paragraph'?paragraph.textContent:'';const checked=node.attrs.checked===true;
  const local=useRef(false),remote=useRef(false),wasUnlinked=useRef(!taskId),seen=useRef<string|null>(null),writeGeneration=useRef(0);
  const latest=useRef({title,checked,taskId});latest.current={title,checked,taskId};if(!taskId)wasUnlinked.current=true;

@@ -180,8 +180,16 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
               }
               dayCellDidMount={info=>{info.el.dataset.calendarDate=formatInTimeZone(info.date,zone,'yyyy-MM-dd');}}
               dayCellTopClass="a-day-top"
+              dayCellTopInnerClass="calendar-date-label"
               dayHeaderClass="a-day-header"
-              dayCellTopContent={(info) => <span className="calendar-date-value">{String(info.date.getDate())}</span>}
+              dayCellTopContent={(info) => (
+                <>
+                  {info.date.getDate() === 1 && (
+                    <span className="calendar-month-label">{info.date.getMonth() + 1}月</span>
+                  )}
+                  <span className="calendar-date-value">{info.date.getDate()}</span>
+                </>
+              )}
               eventClass={(info) =>
                 `a-calendar-event${
                   query.data?.find((task) => task.id === info.event.id)?.completed

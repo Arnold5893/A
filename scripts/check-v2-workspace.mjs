@@ -9,11 +9,7 @@ try{
  await expect(page.getByLabel('文档标题',{exact:true})).toBeVisible({timeout:30000});
  await expect(page.locator('.document-properties')).toHaveCount(0);
  const initial=await page.evaluate(async()=>{const r=await window.aDesktop.request('ensureDaily',{date:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())});return r.data.documentId});
- await page.getByRole('button',{name:'内容',exact:true}).click();
- await page.getByRole('menu').getByRole('button',{name:'普通文档',exact:true}).click();
- await expect(page.getByLabel('事项名称')).toHaveCount(0);
- await page.getByRole('button',{name:'内容',exact:true}).click();
- await page.getByRole('menu').getByRole('button',{name:'Daily Plan',exact:true}).click();
+ await page.getByRole('button',{name:'Today',exact:true}).click();
  await expect(page.getByLabel('事项名称')).toHaveCount(3);
  await page.getByRole('button',{name:'总记录',exact:true}).first().click();
  await expect(page.locator('.record-table tbody tr')).toHaveCount(3);
@@ -58,5 +54,5 @@ try{
  await restored.getByRole('button',{name:'总记录',exact:true}).first().click();
  await expect(restored.locator('.record-table tbody tr')).toHaveCount(1,{timeout:30000});
  await expect(restored.locator('.table-heading').filter({hasText:'测试数字'})).toHaveCount(1);
- console.log('PASS: Today template switch and unique reopening; no document date; record edge row/typed column, live input focus; habit visibility persistence; calendar modes; settings habit maintenance card');
+ console.log('PASS: Today unique reopening; no document date; record edge row/typed column, live input focus; habit visibility persistence; calendar modes; settings habit maintenance card');
 }finally{await app.close()}

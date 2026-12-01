@@ -53,13 +53,9 @@ try{
  const style=await page.locator('.hover-submenu-panel').evaluate(el=>{const s=getComputedStyle(el);return {border:s.borderColor,width:s.borderWidth,radius:s.borderRadius,outline:s.outlineStyle,shadow:s.boxShadow};});
  if(style.border!=='rgb(228, 231, 235)'||parseFloat(style.width)<=0||parseFloat(style.width)>1||style.radius!=='9px'||style.outline!=='none'||style.shadow==='none')throw new Error(JSON.stringify(style));
  await page.keyboard.press('Escape');
- await row(folder.id).click({button:'right'});await page.getByRole('button',{name:'默认模板',exact:true}).hover();
- const templates=page.getByRole('menu',{name:'默认模板',exact:true});await expect(templates).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);
- await templates.getByRole('button',{name:'Daily Plan',exact:true}).click();
- await expect.poll(async()=>(await request('bootstrap')).nodes.find(n=>n.id===folder.id).folder.defaultTemplateId).toBe(bootstrap.templates.find(t=>t.name==='Daily Plan').id);
- await expect(templates.getByRole('checkbox')).toBeChecked();
- await page.screenshot({path:'docs/screenshots/default-template-menu.png'});
- await page.getByRole('button',{name:'文件名默认前缀',exact:true}).hover();await expect(page.getByRole('menu',{name:'文件名默认前缀',exact:true})).toBeVisible();await expect(templates).toHaveCount(0);
+ await row(folder.id).click({button:'right'});
+ await expect(page.getByRole('button',{name:'默认模板',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'文件名默认前缀',exact:true}).hover();
  await expect(page.getByRole('menu',{name:'文件名默认前缀',exact:true}).locator('.menu-label')).toHaveCount(0);
  await expect(page.getByPlaceholder('自定义',{exact:true})).toHaveCount(2);
  await expect(page.getByText('自定义内容',{exact:true})).toHaveCount(0);
