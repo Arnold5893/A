@@ -6,11 +6,15 @@ export const taskInclude = { entries: true, tags: { include: { tag: true } } } a
 export type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 export async function scopeWhere(tx: Tx, ownerId: string, target: 'calendar' | 'records' | 'connected'): Promise<Prisma.TaskWhereInput> {
   const active = [...await activeNodeIds(tx, ownerId)];
-  const groupCondition = target === 'calendar' ? { calendarEnabled: true } : target === 'records' ? { recordsEnabled: true } : { OR: [{ calendarEnabled: true }, { recordsEnabled: true }] };
-  return { ownerId, deletedAt: null, OR: [
-    ...(target !== 'records' ? [{ directCalendar: true }] : []), ...(target !== 'calendar' ? [{ directRecords: true }] : []),
-    { references: { some: { documentId: { in: active }, group: groupCondition } } }
-  ] };
+  const exceptions=await tx.documentTask.findMany({where:{documentId:{in:active},task:{ownerId,OR:[{calendarOverride:{not:null}},{recordsOverride:{not:null}}]}},include:{task:{select:{dailyDocumentId:true,calendarOverride:true,recordsOverride:true}},group:{select:{calendarEnabled:true,recordsEnabled:true}}}});
+  const membership = (kind:'calendar'|'records'): Prisma.TaskWhereInput => {
+    const override=kind==='calendar'?'calendarOverride':'recordsOverride';
+    const direct=kind==='calendar'?'directCalendar':'directRecords';
+    const group=kind==='calendar'?{calendarEnabled:true}:{recordsEnabled:true};
+    const independent=exceptions.filter(ref=>ref.documentId!==ref.task.dailyDocumentId&&(kind==='calendar'?ref.group.calendarEnabled:ref.group.recordsEnabled)).map(ref=>ref.taskId);
+    return {OR:[{[direct]:true},{AND:[{[override]:true},{OR:[{dailyDocumentId:null,recordDate:null},{dailyDocumentId:{in:active}}]}]},{id:{in:independent}},{AND:[{[override]:null},{references:{some:{documentId:{in:active},group}}}]}]};
+  };
+  return { ownerId, deletedAt: null, ...(target==='connected'?{OR:[membership('calendar'),membership('records')]}:membership(target)) };
 }
 export async function toDTO(tx: Tx, task: TaskWithRelations, shared = false): Promise<TaskDTO> {
   const label = task.linkedDocumentId ? await tx.node.findFirst({ where: { id: task.linkedDocumentId, ownerId: task.ownerId }, select: { title: true } }) : null;
@@ -27,7 +31,9 @@ export async function toDTO(tx: Tx, task: TaskWithRelations, shared = false): Pr
       }
     }
   }
+  const occurrence=task.habitId?await tx.habitOccurrence.findFirst({where:{ownerId:task.ownerId,taskId:task.id},select:{recordDate:true}}):null;
   return {
+    ...(!shared?{dailyDocumentId:task.dailyDocumentId,calendarOverride:task.calendarOverride,recordsOverride:task.recordsOverride}:{}),originalDate:occurrence?.recordDate??null,
     id: task.id, title: task.title, recordDate: task.recordDate, scheduledStart: task.scheduledStart?.toISOString() ?? null, scheduledEnd: task.scheduledEnd?.toISOString() ?? null,
     estimatedMinutes: task.estimatedMinutes, estimatedRaw: task.estimatedRaw, completed: task.completed, progressPercent: task.progressPercent, actualSeconds,
     hasRecordedTime: task.entries.length > 0, unparsedTimeEntryCount: task.entries.filter(e => e.rawText !== null && e.durationSeconds === null).length, timeEntryCount: task.entries.length,
@@ -53,9 +59,9 @@ export async function recordTask(tx: Tx, viewerId: string, taskId: string) {
   const member = await tx.task.findFirst({ where: { AND: [{ id: taskId }, await scopeWhere(tx, task.ownerId, 'records')] }, include: taskInclude });
   if (!member) fail('FORBIDDEN', '事项未纳入总记录', 403); return member;
 }
-export async function queryTasks(ownerId: string, target: 'calendar' | 'records', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
+export async function queryTasks(ownerId: string, target: 'calendar' | 'records' | 'management', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
   await canReadRecords(db, viewerId, ownerId);
-  const where: Prisma.TaskWhereInput = { AND: [await scopeWhere(db, ownerId, target),
+  const where: Prisma.TaskWhereInput = { AND: [target==='management'?{ownerId,deletedAt:null}:await scopeWhere(db, ownerId, target),
     ...(query.start || query.end ? [{ OR: [{ recordDate: null }, { recordDate: { gte: query.start, lte: query.end } }] }] : []),
     ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[{completed:query.completion==='completed'}]:[])] };
   const preference=target==='records'&&!query.sort?await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId:viewerId,contextKey:viewerId===ownerId?'records':`shared-${ownerId}`}}}):null;const manual=(preference?.settings as {rowOrder?:string[]}|undefined)?.rowOrder??[];

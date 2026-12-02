@@ -10,3 +10,9 @@ export const today = (zone = Intl.DateTimeFormat().resolvedOptions().timeZone) =
 export const shiftDay = (d: string, n: number) => format(addDays(parse(d, 'yyyy-MM-dd', new Date()), n), 'yyyy-MM-dd');
 export const localTime = (stamp: string | null, zone: string) => stamp ? formatInTimeZone(stamp, zone, 'HH:mm') : '';
 export const timestamp = (date: string, time: string, zone: string) => fromZonedTime(`${date}T${time}:00`, zone).toISOString();
+/** Move by calendar date, preserving local clock and a multi-day end offset across DST. */
+export function rescheduleTimestamp(stamp:Date|string,fromDate:string,toDate:string,zone:string):string{
+ const localDate=formatInTimeZone(stamp,zone,'yyyy-MM-dd');
+ const offset=Math.round((Date.parse(localDate)-Date.parse(fromDate))/86400000);
+ return fromZonedTime(`${shiftDay(toDate,offset)}T${formatInTimeZone(stamp,zone,'HH:mm:ss.SSS')}`,zone).toISOString();
+}

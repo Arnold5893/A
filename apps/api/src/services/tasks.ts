@@ -1,14 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { transact, type Tx, Prisma } from '../db/index.js';
 import { taskPatch, recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
 import { fail, ownedNode, walk, json } from './common.js';
 import { ownedTask, toDTO } from './scope.js';
+import { placementOf, relocateIn, attachPlacement, detachPlacement, type Placement } from './plan-placement.js';
+import { rescheduleTimestamp } from '../../../../packages/date/index.js';
+import { formatInTimeZone } from 'date-fns-tz';
 import { syncReferences } from './documents.js';
-export const createTaskInput = z.object({ id: z.string().uuid().optional(), title: z.string().max(10000).default(''), recordDate: recordDate.nullable().optional(), directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), documentId: z.string().uuid().optional(), groupId: z.string().uuid().optional(), nodeId: z.string().uuid().optional(), expectedDocumentVersion: z.number().int().optional() }).strict();
-export async function insertReference(tx: Tx, ownerId: string, documentId: string, groupId: string, taskId: string, nodeId: string = randomUUID()) {
+export const createTaskInput = z.object({ id: z.string().uuid().optional(), title: z.string().max(10000).refine(v=>!!v.trim(),'请输入事项标题'), recordDate: recordDate.nullable().optional(), directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), documentId: z.string().uuid().optional(), groupId: z.string().uuid().optional(), nodeId: z.string().uuid().optional(), afterTaskId: z.string().uuid().optional(), expectedDocumentVersion: z.number().int().optional() }).strict();
+export async function insertReference(tx: Tx, ownerId: string, documentId: string, groupId: string, taskId: string, nodeId: string = randomUUID(), afterTaskId?: string) {
   const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId } }); const content = structuredClone(doc.content) as unknown as EditorNode;
-  let found = false; walk(content, n => { if (n.type === 'recordGroup' && n.attrs?.groupId === groupId) { n.content ??= []; if (!n.content.some(c => c.attrs?.taskId === taskId)) n.content.push({ type: 'taskReference', attrs: { nodeId, taskId } }); found = true; } });
+  let found = false; walk(content, n => { if (n.type === 'recordGroup' && n.attrs?.groupId === groupId) { n.content ??= []; if (!n.content.some(c => c.attrs?.taskId === taskId)){const index=afterTaskId?n.content.findIndex(c=>c.attrs?.taskId===afterTaskId):-1;n.content.splice(index>=0?index+1:n.content.length,0,{ type: 'taskReference', attrs: { nodeId, taskId } });} found = true; } });
   if (!found) fail('NO_GROUP', '请先插入并保存参与记录的待办组');
   await syncReferences(tx, ownerId, documentId, content);
   await tx.document.update({ where: { nodeId: documentId }, data: { content: json(content), version: { increment: 1 } } });
@@ -16,9 +19,14 @@ export async function insertReference(tx: Tx, ownerId: string, documentId: strin
 export async function createTask(ownerId: string, raw: unknown) {
   const input = createTaskInput.parse(raw);
   return transact(ownerId, async tx => {
+    if(input.id){const existing=await tx.task.findFirst({where:{id:input.id,ownerId}});if(existing){if(existing.title!==input.title)fail('IDEMPOTENCY_MISMATCH','事项标识已被使用');return toDTO(tx,await ownedTask(tx,ownerId,existing.id));}}
     if (input.documentId) { await ownedNode(tx, ownerId, input.documentId); const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: input.documentId } }); if (input.expectedDocumentVersion !== doc.version) fail('VERSION_CONFLICT', '文档已更新，请重新载入', 409); if (!input.groupId) fail('NO_GROUP', '请选择参与记录组'); }
-    const task = await tx.task.create({ data: { id: input.id, ownerId, title: input.title, recordDate: input.recordDate, directCalendar: input.directCalendar ?? false, directRecords: input.directRecords ?? false } });
-    if (input.documentId && input.groupId) await insertReference(tx, ownerId, input.documentId, input.groupId, task.id, input.nodeId);
+    const plan=input.documentId?await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:input.documentId}}):null;
+    if(input.documentId&&!plan)fail('NOT_DAILY_PLAN','普通文档不能创建计划事项');
+    const date=input.recordDate===undefined?plan?.recordDate??null:input.recordDate;if(plan&&date!==plan.recordDate)fail('DATE_MISMATCH','事项日期必须与承接计划一致，请创建后使用改期操作');
+    const task = await tx.task.create({ data: { id: input.id, ownerId, title: input.title, recordDate: date, dailyDocumentId:plan?.documentId, directCalendar: input.directCalendar ?? false, directRecords: input.directRecords ?? false } });
+    if (input.documentId && input.groupId) await insertReference(tx, ownerId, input.documentId, input.groupId, task.id, input.nodeId, input.afterTaskId);
+    if(!input.documentId&&date)await relocateIn(tx,ownerId,{...task,recordDate:null},date);
     return toDTO(tx, await ownedTask(tx, ownerId, task.id));
   });
 }
@@ -35,9 +43,35 @@ async function validateCustom(tx: Tx, ownerId: string, values: Record<string, un
   }
 }
 export async function updateTask(ownerId: string, id: string, raw: unknown) {
-  const { expectedVersion, tags, customValues, ...patch } = taskPatch.parse(raw);
+  const { expectedVersion, tags, customValues, clientMutationId, confirmClearDate, targetDocumentId, targetGroupId, targetPosition, ...patch } = taskPatch.parse(raw);
+  const requestHash=createHash('sha256').update(JSON.stringify(raw)).digest('hex');
   return transact(ownerId, async tx => {
+    if(clientMutationId){const prior=await tx.taskMutation.findUnique({where:{id:clientMutationId}});if(prior){if(prior.ownerId!==ownerId||prior.taskId!==id||(prior.snapshot as {requestHash?:string}).requestHash!==requestHash)fail('IDEMPOTENCY_MISMATCH','操作标识已被使用');return {...await toDTO(tx,await ownedTask(tx,ownerId,id)),undoToken:prior.id};}}
     const original = await ownedTask(tx, ownerId, id);
+    if(original.version!==expectedVersion)fail('VERSION_CONFLICT','事项已更新，请刷新后重试',409);
+    if(patch.title!==undefined&&!patch.title.trim())delete patch.title;
+    const user=await tx.user.findUniqueOrThrow({where:{id:ownerId}});
+    if(patch.scheduledStart)patch.recordDate=formatInTimeZone(new Date(patch.scheduledStart),user.timezone,'yyyy-MM-dd');
+    if(patch.recordDate===null&&original.dailyDocumentId&&!confirmClearDate)fail('CONFIRM_CLEAR_DATE','清除日期将把事项移出每日计划，保留事项和原有连接，请确认');
+    if(targetDocumentId){const target=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:targetDocumentId}});if(!target)fail('NOT_DAILY_PLAN','只能移动到每日计划');await ownedNode(tx,ownerId,targetDocumentId);patch.recordDate=target.recordDate;}
+    const dateChanged=patch.recordDate!==undefined&&patch.recordDate!==original.recordDate;
+    const placementChanged=dateChanged||!!targetGroupId;
+    const mutationId=placementChanged?(clientMutationId??randomUUID()):null;
+    const before=placementChanged?{requestHash,recordDate:original.recordDate,scheduledStart:original.scheduledStart?.toISOString()??null,scheduledEnd:original.scheduledEnd?.toISOString()??null,dailyDocumentId:original.dailyDocumentId,calendarOverride:original.calendarOverride,recordsOverride:original.recordsOverride,placement:await placementOf(tx,original)}:null;
+    const targetExisted=dateChanged&&patch.recordDate?await tx.dailyPlanIndex.findUnique({where:{ownerId_recordDate:{ownerId,recordDate:patch.recordDate}}}):null;
+    if(dateChanged){
+      if(patch.recordDate===null){patch.scheduledStart=null;patch.scheduledEnd=null;}
+      else if(original.recordDate&&patch.recordDate){if(patch.scheduledStart===undefined&&original.scheduledStart)patch.scheduledStart=rescheduleTimestamp(original.scheduledStart,original.recordDate,patch.recordDate,user.timezone);if(patch.scheduledEnd===undefined&&original.scheduledEnd)patch.scheduledEnd=rescheduleTimestamp(original.scheduledEnd,original.recordDate,patch.recordDate,user.timezone);}
+      await relocateIn(tx,ownerId,original,patch.recordDate!);
+    }
+    if(targetGroupId){
+      const group=await tx.recordGroup.findFirst({where:{id:targetGroupId,documentId:targetDocumentId??original.dailyDocumentId??''}});if(!group)fail('NO_GROUP','目标计划框不存在');
+      const current=await tx.task.findUniqueOrThrow({where:{id}});const previous=await placementOf(tx,current);
+      if(current.dailyDocumentId)await detachPlacement(tx,ownerId,id,current.dailyDocumentId);
+      const doc=await tx.document.findUniqueOrThrow({where:{nodeId:group.documentId}});let attrs:EditorNode['attrs'];walk(doc.content as unknown as EditorNode,n=>{if(n.type==='recordGroup'&&n.attrs?.groupId===targetGroupId)attrs=n.attrs;});
+      await attachPlacement(tx,ownerId,group.documentId,id,{documentId:group.documentId,groupId:targetGroupId,groupAttrs:attrs,index:targetPosition??1000000,node:previous?.node??{type:'taskReference',attrs:{nodeId:randomUUID(),taskId:id}}},true);
+      await tx.task.update({where:{id},data:{dailyDocumentId:group.documentId}});
+    }
     if (patch.linkedDocumentId) await ownedNode(tx, ownerId, patch.linkedDocumentId);
     const start = patch.scheduledStart === undefined ? original.scheduledStart?.toISOString() : patch.scheduledStart; const end = patch.scheduledEnd === undefined ? original.scheduledEnd?.toISOString() : patch.scheduledEnd;
     if (start && end && new Date(end) <= new Date(start)) fail('BAD_TIME', '结束时间应晚于开始时间');
@@ -45,7 +79,10 @@ export async function updateTask(ownerId: string, id: string, raw: unknown) {
     const count = await tx.task.updateMany({ where: { id, ownerId, version: expectedVersion }, data: { ...patch, ...(patch.completed!==undefined&&original.completionMode==='duration'?{completionMode:'manual'}:{}), ...(customValues ? { customValues: json(customValues) } : {}), ...(patch.completed !== undefined ? { completedAt: patch.completed ? new Date() : null } : {}), version: { increment: 1 } } });
     if (!count.count) fail('VERSION_CONFLICT', '事项已更新，请刷新后重试', 409);
     if (tags) { await tx.taskTag.deleteMany({ where: { taskId: id } }); for (const name of new Set(tags)) { const tag = await tx.tag.upsert({ where: { ownerId_name: { ownerId, name } }, create: { ownerId, name }, update: {} }); await tx.taskTag.create({ data: { taskId: id, tagId: tag.id } }); } }
-    return toDTO(tx, await ownedTask(tx, ownerId, id));
+    let createdTarget: {documentId:string;version:number;nodeUpdatedAt:string}|null=null;
+    if(dateChanged&&patch.recordDate&&!targetExisted){const placed=await tx.task.findUniqueOrThrow({where:{id}});if(placed.dailyDocumentId){const doc=await tx.document.findUniqueOrThrow({where:{nodeId:placed.dailyDocumentId},include:{node:true}});createdTarget={documentId:doc.nodeId,version:doc.version,nodeUpdatedAt:doc.node.updatedAt.toISOString()};}}
+    if(mutationId)await tx.taskMutation.create({data:{id:mutationId,ownerId,taskId:id,snapshot:json({...before,createdTarget}),resultVersion:expectedVersion+1}});
+    return {...await toDTO(tx, await ownedTask(tx, ownerId, id)),...(mutationId?{undoToken:mutationId}:{})};
   });
 }
 export async function deleteTask(ownerId: string, id: string) {
@@ -81,4 +118,34 @@ export async function manualDuration(ownerId: string, taskId: string, raw: strin
     else { const data = { ownerId, taskId, durationSeconds: numeric !== null && Number.isFinite(numeric) ? numeric * 60 : null, rawText: numeric !== null && Number.isFinite(numeric) ? null : raw, source: 'manual-total', startedAt: null, endedAt: null }; if (task.entries[0]) await tx.timeEntry.update({ where: { id: task.entries[0].id }, data }); else await tx.timeEntry.create({ data }); }
     await refreshDurationCompletion(tx, ownerId, taskId); return toDTO(tx, await ownedTask(tx, ownerId, taskId));
   });
+}
+
+export async function undoTaskMutation(ownerId:string,token:string){
+ return transact(ownerId,async tx=>{
+  const mutation=await tx.taskMutation.findFirst({where:{id:token,ownerId}});
+  if(!mutation)fail('NOT_FOUND','撤销记录不存在',404);
+  if(mutation.undone)return toDTO(tx,await ownedTask(tx,ownerId,mutation.taskId));
+  const task=await ownedTask(tx,ownerId,mutation.taskId);
+  if(task.version!==mutation.resultVersion)fail('VERSION_CONFLICT','事项已有后续编辑，请刷新后处理，未覆盖其他修改',409);
+  const snapshot=mutation.snapshot as unknown as {recordDate:string|null;scheduledStart:string|null;scheduledEnd:string|null;dailyDocumentId:string|null;calendarOverride:boolean|null;recordsOverride:boolean|null;placement:Placement|null;createdTarget?:{documentId:string;version:number;nodeUpdatedAt:string}|null};
+  if(task.dailyDocumentId)await detachPlacement(tx,ownerId,task.id,task.dailyDocumentId);
+  if(snapshot.dailyDocumentId)await attachPlacement(tx,ownerId,snapshot.dailyDocumentId,task.id,snapshot.placement,true);
+  const {placement:_,createdTarget,...stored}=snapshot;void _;const {requestHash:__,...patch}=stored as typeof stored&{requestHash?:string};void __;
+  await tx.task.update({where:{id:task.id},data:{...patch,version:{increment:1}}});
+  if(createdTarget){
+    const doc=await tx.document.findUnique({where:{nodeId:createdTarget.documentId},include:{node:true,references:true}});
+    let hasBody=false;if(doc)walk(doc.content as unknown as EditorNode,n=>{if(n.type==='text'&&n.text?.trim()||!['doc','paragraph','recordGroup'].includes(n.type))hasBody=true;});
+    if(doc&&doc.version===createdTarget.version+1&&doc.node.updatedAt.toISOString()===createdTarget.nodeUpdatedAt&&!doc.references.length&&!hasBody&&!(await tx.node.count({where:{parentId:doc.nodeId}}))){await tx.dailyPlanIndex.deleteMany({where:{ownerId,documentId:doc.nodeId}});await tx.documentMutation.deleteMany({where:{documentId:doc.nodeId}});await tx.node.delete({where:{id:doc.nodeId}});}
+  }
+  await tx.taskMutation.update({where:{id:token},data:{undone:true}});
+  return toDTO(tx,await ownedTask(tx,ownerId,task.id));
+ });
+}
+export async function restoreTask(ownerId:string,id:string){
+ return transact(ownerId,async tx=>{
+  const task=await tx.task.findFirst({where:{id,ownerId}});if(!task)fail('NOT_FOUND','事项不存在',404);
+  await tx.task.update({where:{id},data:{deletedAt:null,version:{increment:1}}});
+  await tx.habitOccurrence.updateMany({where:{ownerId,taskId:id},data:{suppressed:false}});
+  return toDTO(tx,await ownedTask(tx,ownerId,id));
+ });
 }

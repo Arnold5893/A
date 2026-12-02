@@ -24,11 +24,11 @@
 .menu-item:hover,.date-grid button:hover{background:var(--line-soft)}.popover,.modal,.task-detail{border-color:var(--line)}
 
 /* Gallery cards share one grid row and one visual height, even without a date. */
-.gallery{grid-auto-rows:232px;align-items:stretch}
-.gallery-card{height:232px;align-self:stretch;display:flex;flex-direction:column;background:var(--surface)}
-.gallery-card .gallery-preview{height:167px;flex:0 0 167px;background:var(--hover);border-bottom-color:var(--line-soft)}
-.gallery-card .gallery-info{min-height:64px;flex:1;background:var(--surface)}
-.gallery-new{height:232px;min-height:232px;align-self:stretch}
+.gallery{grid-auto-rows:auto;align-items:start;grid-template-columns:repeat(auto-fill,minmax(0,min(100%,340px)))}
+.gallery-card{height:auto;align-self:start;display:flex;flex-direction:column;background:var(--surface);aspect-ratio:5/4;min-width:0}
+.gallery-card .gallery-preview{background:var(--hover);border-bottom-color:var(--line-soft)}
+.gallery-card .gallery-info{background:var(--surface)}
+.gallery-new{height:auto;min-height:0;align-self:start;aspect-ratio:5/4}
 
 /* Keep one page-level insert affordance. Task groups still have their explicit “添加事项”. */
 .editor-tools>.icon-button:first-child{display:none}
@@ -150,12 +150,12 @@
 .habit-maintenance-recovery{max-width:900px;margin:-35px auto 50px;padding:0 72px}
 .cell-multi{display:flex;align-items:center;gap:4px;min-height:28px;width:100%;overflow:hidden}
 .gallery-card{align-items:stretch;gap:0;text-align:left}
-.gallery-card .gallery-preview{width:100%;height:154px;flex:0 0 154px;align-self:stretch;padding:20px;color:var(--muted);border-bottom:1px solid var(--line-soft)}
-.gallery-card .gallery-info{width:100%;min-height:77px;flex:1;padding:14px 16px;align-self:stretch}
-.gallery-info strong{min-width:0;color:var(--ink)}
-.gallery-info strong svg{flex:0 0 16px;color:var(--ink)}
+.gallery-card .gallery-preview{width:100%;height:auto;flex:1 1 0;align-self:stretch;padding:18px;color:var(--muted);border-bottom:1px solid var(--line-soft);min-height:0;font-size:14px}
+.gallery-card .gallery-info{width:100%;min-height:0;flex:0 0 76px;padding:12px 14px;align-self:stretch;overflow:hidden}
+.gallery-info strong{min-width:0;color:var(--ink);font-size:16px;gap:7px}
+.gallery-info strong svg{flex:0 0 16px;color:var(--ink);width:16px;height:16px}
 .gallery-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gallery-info small{min-height:18px}
+.gallery-info small{min-height:0;font-size:13px;margin-top:7px;padding-left:23px}
 .habit-card-content{min-height:210px;max-height:55vh;overflow:auto;padding:4px 2px 45px}
 .habit-card-content .habit-definition{padding:12px 0;gap:12px}
 .habits-view{padding-top:48px}
@@ -318,7 +318,7 @@
 .daily-folder .folder-toolbar{gap:8px;flex-wrap:wrap;align-items:center}
 .daily-folder .view-tabs{align-self:stretch}
 .daily-folder-search-slot{position:relative;flex:0 0 32px;width:32px;height:32px}
-.daily-folder-search{(--surface);overflow:hidden;transition:width .2s ease,border-color .2s;z-index:3}
+.daily-folder-search{position:absolute;right:0;top:0;display:flex;align-items:center;width:32px;height:32px;gap:0;border:1px solid transparent;border-radius:7px;background:var(--surface);overflow:hidden;transition:width .2s ease,border-color .2s;z-index:3}
 .daily-folder-search-slot.open .daily-folder-search{width:clamp(150px,20vw,240px);border-color:#e5e5e5;box-shadow:0 2px 7px #00000005}
 .daily-folder-search .icon-button{flex:0 0 30px;width:30px;height:30px}
 .daily-folder-search input{width:0;min-width:0;flex:1;border:0;padding:0;background:transparent;font-size:14px;opacity:0;visibility:hidden;transition:opacity .15s}
@@ -362,3 +362,19 @@
 .plan-subfolders{margin-top:16px}
 .daily-folder .gallery{margin:10px 0 18px}
 .daily-folder>.folder-list-item.new{margin-top:8px;min-height:38px;font-size:14px}
+
+
+/* Keep one quiet frame; drag handles provide interaction feedback. */
+.record-group,.record-group.is-empty:not(.as-table){position:relative;min-height:44px;height:auto;margin:12px 0;padding:8px 12px;border:1px solid #dedede;border-radius:6px;background:transparent}
+.record-group:hover,.record-group:focus-within,.record-group.ProseMirror-selectednode,.node-recordGroup.ProseMirror-selectednode,.node-taskReference.ProseMirror-selectednode{outline:none;box-shadow:none}
+.plan-frame-handle{position:absolute;left:-20px;top:8px;color:#687789;cursor:grab;opacity:0}.record-group:hover .plan-frame-handle,.record-group:focus-within .plan-frame-handle{opacity:1}
+.task-reference{display:block;padding:2px 0}.plan-task-row,.plan-draft{display:flex;align-items:flex-start;gap:8px;width:100%}.plan-task-row>input,.plan-draft>input{margin-top:6px;flex:none}
+
+.plan-task-row .task-title,.plan-draft textarea{display:block;flex:1;min-width:0;resize:none;border:0;outline:0;background:transparent;font:inherit;line-height:1.65;padding:1px 0;white-space:pre-wrap;field-sizing:content}
+.plan-task-row,.plan-draft{padding:3px 8px}.plan-task-row{border-radius:4px}.task-reference.is-habit>.plan-task-row{background:#f5f5f5}.plan-draft textarea::placeholder{color:#a4a4a4}.records-draft{padding:8px 16px}.records-draft input{width:100%;border:0;background:transparent;outline:none}.move-toast{bottom:56px;gap:14px}.compatibility-report{padding:16px}.compatibility-report p{font-size:13px}
+
+.plan-inline-properties{padding:6px 8px 10px 38px;display:flex;flex-wrap:wrap;gap:8px;font-size:13px;color:#6c7580}.plan-inline-properties textarea{flex-basis:100%;min-height:48px;border:1px solid #e4e7eb;border-radius:4px;padding:6px}.plan-inline-properties label{display:flex;align-items:center;gap:6px}.habit-weekdays{display:flex;gap:6px;flex-wrap:wrap}.habit-weekdays label{display:flex;align-items:center;gap:2px}
+
+.group-task-table tr:has([data-habit="true"]) td{background:#f5f5f5}
+
+.gallery-preview .preview-empty svg{width:28px;height:28px}

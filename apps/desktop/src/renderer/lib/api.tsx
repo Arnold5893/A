@@ -20,17 +20,34 @@ export function cacheTasks(tasks:TaskDTO[]){for(const task of tasks){const curre
 export function invalidate(){void queryClient.invalidateQueries({predicate:q=>q.queryKey[0]!=='task'});}
 const taskWrites=new Map<string,Promise<unknown>>();
 export async function patchTask(task:TaskDTO,patch:Record<string,unknown>){
+ if(patch.title!==undefined&&typeof patch.title==='string'&&!patch.title.trim()){return queryClient.getQueryData<TaskDTO>(['task',task.id])??task;}
+ if(patch.recordDate===null&&task.dailyDocumentId){if(!window.confirm('清除日期会将事项移出每日计划，保留原有连接；可在总记录或日历未安排日期中访问。是否继续？'))return task;patch={...patch,confirmClearDate:true};}
  const previous=taskWrites.get(task.id)??Promise.resolve();
  const operation=previous.catch(()=>{}).then(async()=>{
-   const cached=queryClient.getQueryData<TaskDTO>(['task',task.id]);
+   if(patch.recordDate!==undefined||patch.scheduledStart!==undefined||patch.targetDocumentId!==undefined)for(const flush of documentFlushers.values())await flush();
+   const cached=queryClient.getQueryData<TaskDTO|null>(['task',task.id]);if(cached===null)return task;
    const latest=cached&&cached.version>=task.version?cached:task;
    const optimistic={...latest,...Object.fromEntries(Object.entries(patch).filter(([key])=>['completed','title','recordDate','scheduledStart','scheduledEnd','progressPercent','reflection'].includes(key)))};
    publishTask(optimistic);
-   try{const result=await api<TaskDTO>('updateTask',{id:task.id,expectedVersion:latest.version,...patch});publishTask(result);invalidate();return result;}
+   try{const result=await api<TaskDTO>('updateTask',{id:task.id,expectedVersion:latest.version,clientMutationId:crypto.randomUUID(),...patch});publishTask(result);invalidate();if(result.undoToken)window.dispatchEvent(new CustomEvent('a:task-moved',{detail:result}));return result;}
+
    catch(error){publishTask(latest);void queryClient.invalidateQueries({queryKey:['task',task.id]});throw error;}
  });
  taskWrites.set(task.id,operation);
  try{return await operation;}finally{if(taskWrites.get(task.id)===operation)taskWrites.delete(task.id);}
+}
+export async function flushTaskWrites(taskId:string){await taskWrites.get(taskId)?.catch(()=>{});}
+export async function removeTask(taskId:string){
+ const previous=taskWrites.get(taskId)??Promise.resolve();
+ const operation=previous.catch(()=>{}).then(async()=>{
+  if(queryClient.getQueryData(['task',taskId])===null)return;
+  for(const flush of documentFlushers.values())await flush();
+  await api('deleteTask',{id:taskId});
+  queryClient.setQueryData(['task',taskId],null);
+  invalidate();
+ });
+ taskWrites.set(taskId,operation);
+ try{await operation;}finally{if(taskWrites.get(taskId)===operation)taskWrites.delete(taskId);}
 }
 export function publishTask(task:TaskDTO){
  queryClient.setQueryData(['task',task.id],task);

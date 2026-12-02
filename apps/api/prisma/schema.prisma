@@ -89,6 +89,7 @@ model Document {
   recordsDefault Boolean @default(false)
   calendarBase Boolean @default(false)
   recordsBase Boolean @default(false)
+  defaultGroupId String?
   importMetadata Json?
   groups RecordGroup[]
   references DocumentTask[]
@@ -145,6 +146,9 @@ model Task {
   linkedDocumentId String?
   directCalendar Boolean @default(false)
   directRecords Boolean @default(false)
+  dailyDocumentId String?
+  calendarOverride Boolean?
+  recordsOverride Boolean?
   habitId String?
   habitTargetSnapshot Float?
   completionMode String @default("check")
@@ -158,6 +162,17 @@ model Task {
   entries TimeEntry[]
   tags TaskTag[]
   @@index([ownerId, recordDate, deletedAt])
+  @@index([dailyDocumentId])
+}
+model TaskMutation {
+  id String @id
+  ownerId String
+  taskId String
+  snapshot Json
+  resultVersion Int
+  undone Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([ownerId, taskId])
 }
 model TimeEntry {
   id String @id @default(uuid())
@@ -182,6 +197,8 @@ model HabitDefinition {
   targetMinutes Float?
   enabled Boolean @default(true)
   activeFrom String
+  activeUntil String?
+  daysOfWeek Json @default("[0,1,2,3,4,5,6]")
   tags Json @default("[]")
   // 用户拖拽决定的显示顺序；相同值时回退到 createdAt, id，保证稳定排序
   position Float @default(0)

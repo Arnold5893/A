@@ -9,7 +9,7 @@ import { ContextCard, type CardPoint } from '../../components/ContextCard';
 import { today } from '../../../../../../packages/date/index.js';
 import { Plus, Clock, Check, MoreHorizontal, Trash2, GripVertical } from 'lucide-react';
 
-type HabitRow = { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; tags: string[] };
+type HabitRow = { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeUntil?:string|null; daysOfWeek?:number[]; tags: string[] };
 
 /** 删除确认：习惯本身会被移除，历史打卡记录可选择是否一并清理。 */
 function DeleteHabitDialog({habit, onClose, onConfirm}:{habit:HabitRow|null; onClose:()=>void; onConfirm:(purge:boolean)=>Promise<void>}){
@@ -47,7 +47,7 @@ function HabitRowDisplay({h, update, onDeleteRequest, sortable}:{
    <div className="separator"/>
    <div className="habit-field"><span>完成方式</span><div className="habit-segmented">{(['check','duration'] as const).map(k=><button key={k} className={h.kind===k?'selected':''} onClick={()=>void run(()=>update(h.id,{kind:k,...(k==='duration'&&!h.targetMinutes?{targetMinutes:30}:{})}))}>{k==='check'?'完成打卡':'累计时长'}</button>)}</div></div>
    {h.kind==='duration'&&<div className="habit-field"><span>目标分钟</span><input type="number" min="1" aria-label="目标分钟" defaultValue={h.targetMinutes??30} onBlur={e=>{const n=Number(e.target.value);if(Number.isFinite(n)&&n>=1)void run(()=>update(h.id,{targetMinutes:n}));}}/></div>}
-   <div className="habit-field"><span>标签</span><input aria-label="标签" defaultValue={h.tags.join(', ')} placeholder="逗号分隔，如：健康, 学习" onBlur={e=>void run(()=>update(h.id,{tags:e.target.value.split(/[,，]/).map(t=>t.trim()).filter(Boolean)}))}/></div>
+   <div className="habit-field"><span>每周重复</span><div className="habit-weekdays">{['日','一','二','三','四','五','六'].map((label,day)=><label key={day}><input type="checkbox" checked={(h.daysOfWeek??[0,1,2,3,4,5,6]).includes(day)} onChange={e=>{const days=e.target.checked?[...(h.daysOfWeek??[]),day]:(h.daysOfWeek??[0,1,2,3,4,5,6]).filter(d=>d!==day);if(days.length)void run(()=>update(h.id,{daysOfWeek:days}));}}/>{label}</label>)}</div></div><div className="habit-field"><span>停止日期</span><input type="date" aria-label="习惯停止日期" defaultValue={h.activeUntil??''} onBlur={e=>void run(()=>update(h.id,{activeUntil:e.target.value||null}))}/></div><div className="habit-field"><span>标签</span><input aria-label="标签" defaultValue={h.tags.join(', ')} placeholder="逗号分隔，如：健康, 学习" onBlur={e=>void run(()=>update(h.id,{tags:e.target.value.split(/[,，]/).map(t=>t.trim()).filter(Boolean)}))}/></div>
    <div className="separator"/>
    <button className="menu-item danger" onClick={()=>onDeleteRequest(h)}><Trash2 size={15}/>删除习惯</button>
   </Menu>

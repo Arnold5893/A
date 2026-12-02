@@ -8,6 +8,7 @@ export interface NodeConnections {calendar:boolean;records:boolean;calendarOverr
 export interface TreeNode { createdAt?:string;planDate?:string|null; connections?:NodeConnections; id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
 export interface TimeEntryDTO { id: string; durationSeconds: number | null; rawText: string | null; note: string; startedAt: string | null; endedAt: string | null }
 export interface TaskDTO {
+  undoToken?: string; dailyDocumentId?: string | null; originalDate?: string | null; calendarOverride?: boolean | null; recordsOverride?: boolean | null;
   id: string; title: string; recordDate: string | null; scheduledStart: string | null; scheduledEnd: string | null;
   estimatedMinutes: number | null; estimatedRaw: string | null; completed: boolean | null; progressPercent: number | null;
   actualSeconds: number; hasRecordedTime: boolean; unparsedTimeEntryCount: number; timeEntryCount: number;
@@ -17,12 +18,14 @@ export interface TaskDTO {
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
 export interface TodayDTO { documentId:string|null;reason:'deleted'|'missing'|null;restoreNodeIds:string[] }
 export interface DocumentDTO { nodeId: string; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
-export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; tags: string[] }
+export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; activeUntil?:string|null; daysOfWeek?:number[]; tags: string[] }
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
-export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
+export interface BootstrapDTO { compatibilityReport?:{converted:number;migrated:number;warnings:{taskId?:string;documentId?:string;reason:string}[]}; user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
 export const taskPatch = z.object({
+  targetDocumentId: id.optional(), targetGroupId: id.optional(), targetPosition: z.number().int().nonnegative().optional(),
+  clientMutationId: id.optional(), confirmClearDate: z.boolean().optional(),
   expectedVersion: z.number().int().positive(), title: z.string().max(10000).optional(), recordDate: recordDate.nullable().optional(),
   completed: z.boolean().nullable().optional(), estimatedMinutes: z.number().nonnegative().nullable().optional(), estimatedRaw: z.string().max(200).nullable().optional(),
   progressPercent: z.number().min(0).max(100).nullable().optional(), reflection: z.string().max(100000).nullable().optional(),
@@ -44,6 +47,8 @@ export interface Bridge {
   exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
 }
 export const operations = {
+  manageTasks:['GET','/tasks/manage'],
+  restoreTask:['POST','/tasks/:id/restore'], undoTaskMutation:['POST','/task-mutations/:id/undo'],
   nodeConnections:['PATCH','/nodes/:id/connections'],
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],

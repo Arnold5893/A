@@ -6,7 +6,7 @@ import { db, transact } from '../db/index.js';
 import { AppError, activeNodeIds, fail, json, ownedNode } from '../services/common.js';
 import { initialize, ensureDaily, ensureHabitsIn, suppressOccurrence, documentSettings } from '../services/daily.js';
 import { createNode, duplicateDocument, getDocument, moveNode, saveDocument, trashNode } from '../services/documents.js';
-import { createTask, updateTask, deleteTask, changeTime, manualDuration, referenceTask } from '../services/tasks.js';
+import { createTask, updateTask, deleteTask, changeTime, manualDuration, referenceTask, undoTaskMutation, restoreTask } from '../services/tasks.js';
 import { queryTasks, ownedTask, toDTO, canReadRecords, recordTask } from '../services/scope.js';
 import { share, comments, addComment, changeComment } from '../services/sharing.js';
 import { importDocument } from '../services/import-document.js';
@@ -16,6 +16,7 @@ import { createField, updateField } from '../services/fields.js';
 import { permanentlyDeleteNode } from '../services/trash.js';
 import { ensureHabitMaintenance } from '../services/habit-maintenance.js';
 import { updateConnections,readConnectionTree } from '../services/connections.js';
+import { repairPlanCompatibility } from '../services/plan-compatibility.js';
 import { resolveToday } from '../services/today.js';
 import { recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
 const uuid = z.string().uuid();
@@ -46,7 +47,7 @@ export async function registerRoutes(app: FastifyInstance) {
     return envelope ? { data } : data;
   } });
   route('GET', '/bootstrap', async ({ownerId}) => {
-    const settings = await initialize(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
+    const settings = await initialize(ownerId); const compatibilityReport=await repairPlanCompatibility(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
     const [nodes, habits, fields, grants] = await Promise.all([
       db.node.findMany({ where: { ownerId }, include: { folder: true }, orderBy: { position: 'asc' } }),
       db.habitDefinition.findMany({ where: { ownerId, deletedAt: null }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] }),
@@ -56,20 +57,20 @@ export async function registerRoutes(app: FastifyInstance) {
     const maintenance=await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:'habit-maintenance'}}});const hiddenId=(maintenance?.settings as {documentId?:string}|undefined)?.documentId;
     const planDates=new Map((await db.dailyPlanIndex.findMany({where:{ownerId},select:{documentId:true,recordDate:true}})).map(index=>[index.documentId,index.recordDate]));
     const connections=new Map((await readConnectionTree(ownerId)).map(node=>[node.id,node.connections]));
-    return { user, settings, nodes:nodes.filter(n=>n.id!==hiddenId).map(node=>({...node,planDate:planDates.get(node.id)??null,connections:connections.get(node.id)})), habits, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
+    return { user, settings, compatibilityReport, nodes:nodes.filter(n=>n.id!==hiddenId).map(node=>({...node,planDate:planDates.get(node.id)??null,connections:connections.get(node.id)})), habits, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
   });
   route('GET','/tree', async ({ownerId,query}) => { const active = await activeNodeIds(db,ownerId); return db.node.findMany({ where: { ownerId, parentId: query.parentId ?? null, id: { in: [...active] } }, include: { folder: true }, orderBy: { position: 'asc' }, take: 200 }); });
   route('POST','/nodes', ({ownerId,body}) => createNode(ownerId,z.object({kind:z.enum(['folder','document']),parentId:uuid.nullable().optional(),title:z.string().max(500).optional()}).strict().parse(body)));
   route('PATCH','/nodes/:id/connections',({ownerId,params,body})=>updateConnections(ownerId,uuid.parse(params.id),z.object({calendar:z.boolean().nullable().optional(),records:z.boolean().nullable().optional()}).strict().parse(body)));
-  route('PATCH','/nodes/:id',({ownerId,params,body})=>moveNode(ownerId,uuid.parse(params.id),z.object({title:z.string().max(500).optional(),parentId:uuid.nullable().optional(),position:z.number().finite().optional()}).strict().parse(body)));
+  route('PATCH','/nodes/:id',({ownerId,params,body})=>moveNode(ownerId,uuid.parse(params.id),z.object({title:z.string().max(500).optional(),parentId:uuid.nullable().optional(),position:z.number().finite().optional(),planDate:recordDate.optional()}).strict().parse(body)));
   route('DELETE','/nodes/:id',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id)));
   route('POST','/nodes/:id/restore',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id),true));
   route('POST','/nodes/:id/permanently-delete',({ownerId,params,body})=>{z.object({confirm:z.literal(true)}).strict().parse(body);return permanentlyDeleteNode(ownerId,uuid.parse(params.id));});
   route('POST','/habits/maintenance-document',({ownerId})=>ensureHabitMaintenance(ownerId));
   route('GET','/documents/:id/preview',async ({ownerId,params})=>{const node=await ownedNode(db,ownerId,params.id);const doc=await getDocument(ownerId,params.id);const names=new Map(doc.tasks.map(t=>[t.id,t.title]));const lines:string[]=[];const visit=(n:EditorNode)=>{if(n.type==='text')lines.push(n.text??'');if(n.type==='taskReference')lines.push('☐ '+(names.get(String(n.attrs?.taskId))??''));n.content?.forEach(visit);};visit(doc.content as unknown as EditorNode);return {text:lines.join('\n').slice(0,700),planDate:doc.planDate,createdAt:node.createdAt};});
   route('GET','/documents/:id',async ({ownerId,params})=>{ await transact(ownerId,tx=>ensureHabitsIn(tx,ownerId,uuid.parse(params.id))); return getDocument(ownerId,params.id); });
-  route('PUT','/documents/:id/content',({ownerId,params,body})=>{ const input=z.object({content:z.unknown(),schemaVersion:z.literal(1),expectedVersion:z.number().int().positive(),clientMutationId:uuid}).strict().parse(body);return saveDocument(ownerId,uuid.parse(params.id),input.content,input.expectedVersion,input.clientMutationId); });
-  route('PATCH','/documents/:id/settings',({ownerId,params,body})=>documentSettings(ownerId,uuid.parse(params.id),z.object({includeHabits:z.boolean().optional(),calendarDefault:z.boolean().optional(),recordsDefault:z.boolean().optional(),groups:z.array(z.object({id:uuid,calendarEnabled:z.boolean().optional(),recordsEnabled:z.boolean().optional()})).optional()}).strict().parse(body)));
+  route('PUT','/documents/:id/content',({ownerId,params,body})=>{ const input=z.object({content:z.unknown(),schemaVersion:z.literal(1),expectedVersion:z.number().int().positive(),clientMutationId:uuid,deletedTaskIds:z.array(uuid).max(500).optional()}).strict().parse(body);return saveDocument(ownerId,uuid.parse(params.id),input.content,input.expectedVersion,input.clientMutationId,input.deletedTaskIds); });
+  route('PATCH','/documents/:id/settings',({ownerId,params,body})=>documentSettings(ownerId,uuid.parse(params.id),z.object({defaultGroupId:uuid.optional(),includeHabits:z.boolean().optional(),calendarDefault:z.boolean().optional(),recordsDefault:z.boolean().optional(),groups:z.array(z.object({id:uuid,calendarEnabled:z.boolean().optional(),recordsEnabled:z.boolean().optional()})).optional()}).strict().parse(body)));
   route('POST','/documents/:id/duplicate',({ownerId,params})=>duplicateDocument(ownerId,uuid.parse(params.id)));
   route('POST','/documents/:id/reference-task',({ownerId,params,body})=>referenceTask(ownerId,uuid.parse(params.id),z.object({taskId:uuid,groupId:uuid,expectedDocumentVersion:z.number().int()}).strict().parse(body)));
   route('POST','/documents/:id/convert-group',({ownerId,params,body})=>{const input=z.object({index:z.number().int().nonnegative(),path:z.array(z.number().int().nonnegative()).min(1).max(40).optional(),expectedVersion:z.number().int(),mode:z.enum(['record','plain'])}).strict().parse(body);return convertGroup(ownerId,uuid.parse(params.id),input.index,input.expectedVersion,input.mode,input.path);});
@@ -79,7 +80,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('POST','/documents/:id/habits/ensure',async ({ownerId,params})=>{await transact(ownerId,tx=>ensureHabitsIn(tx,ownerId,params.id));return getDocument(ownerId,params.id);});
   route('GET','/habits',({ownerId})=>db.habitDefinition.findMany({where:{ownerId,deletedAt:null},orderBy:[{position:'asc'},{createdAt:'asc'},{id:'asc'}]}));
   route('GET','/habit-occurrences',async({ownerId})=>{const items=await db.habitOccurrence.findMany({where:{ownerId,suppressed:true},orderBy:{recordDate:'desc'},take:200});const habits=await db.habitDefinition.findMany({where:{ownerId}});return items.map(i=>({...i,title:habits.find(h=>h.id===i.habitId)?.title??'习惯'}));});
-  const habitInput=z.object({title:z.string().min(1).max(500),kind:z.enum(['check','duration']),targetMinutes:z.number().positive().nullable(),enabled:z.boolean(),activeFrom:recordDate,tags:z.array(z.string().max(100)).optional()});
+  const habitInput=z.object({title:z.string().min(1).max(500),kind:z.enum(['check','duration']),targetMinutes:z.number().positive().nullable(),enabled:z.boolean(),activeFrom:recordDate,activeUntil:recordDate.nullable().optional(),daysOfWeek:z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),tags:z.array(z.string().max(100)).optional()});
   route('POST','/habits',async ({ownerId,body})=>{const last=await db.habitDefinition.findFirst({where:{ownerId,deletedAt:null},orderBy:{position:'desc'},select:{position:true}});return db.habitDefinition.create({data:{...habitInput.parse(body),ownerId,position:(last?.position??-1)+1}});});
   route('PATCH','/habits/:id',async ({ownerId,params,body})=>{
     const input=habitInput.partial().extend({deleted:z.boolean().optional(),purge:z.boolean().optional()}).strict().parse(body);
@@ -109,12 +110,15 @@ export async function registerRoutes(app: FastifyInstance) {
   route('GET','/tasks',({ownerId,query})=>db.task.findMany({where:{ownerId,deletedAt:null,...(query.q?{title:{contains:z.string().max(500).parse(query.q),mode:'insensitive' as const}}:{})},select:{id:true,title:true,recordDate:true},orderBy:{updatedAt:'desc'},take:50}));
   route('POST','/tasks',({ownerId,body})=>createTask(ownerId,body));
   route('PATCH','/tasks/:id',({ownerId,params,body})=>updateTask(ownerId,uuid.parse(params.id),body));
+  route('POST','/tasks/:id/restore',({ownerId,params})=>restoreTask(ownerId,uuid.parse(params.id)));
+  route('POST','/task-mutations/:id/undo',({ownerId,params})=>undoTaskMutation(ownerId,uuid.parse(params.id)));
   route('DELETE','/tasks/:id',({ownerId,params})=>deleteTask(ownerId,uuid.parse(params.id)));
   route('POST','/tasks/:id/time-entries',({ownerId,params,body})=>changeTime(ownerId,params.id,body));
   route('PATCH','/tasks/:id/time-entries/:entryId',({ownerId,params,body})=>changeTime(ownerId,params.id,body,params.entryId));
   route('DELETE','/tasks/:id/time-entries/:entryId',({ownerId,params})=>changeTime(ownerId,params.id,{},params.entryId,true));
   route('PUT','/tasks/:id/manual-duration',({ownerId,params,body})=>manualDuration(ownerId,params.id,z.object({value:z.string().max(200)}).parse(body).value));
   route('GET','/calendar',({ownerId,query})=>queryTasks(ownerId,'calendar',listQuery.parse(query)),false);
+  route('GET','/tasks/manage',({ownerId,query})=>queryTasks(ownerId,'management',listQuery.parse(query)),false);
   route('GET','/records',({ownerId,query})=>queryTasks(ownerId,'records',listQuery.parse(query)),false);
   route('GET','/tags',({ownerId})=>db.tag.findMany({where:{ownerId},orderBy:{name:'asc'}}));
   route('POST','/tags',({ownerId,body})=>{const {name}=z.object({name:z.string().min(1).max(100)}).parse(body);return db.tag.upsert({where:{ownerId_name:{ownerId,name}},create:{ownerId,name},update:{}});});

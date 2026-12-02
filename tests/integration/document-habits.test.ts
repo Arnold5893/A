@@ -24,7 +24,7 @@ describe.sequential('习惯开关的引用与事实保留',()=>{
   doc=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;
   const normal=(await request<TaskDTO>('POST','/tasks',{documentId:id,groupId:doc.groups[0].id,expectedDocumentVersion:doc.version,title:'普通事项保留'})).data;
   const boot=(await request<BootstrapDTO>('GET','/bootstrap')).data,folder=boot.nodes.find(n=>n.kind==='folder'&&n.title==='文档')!;
-  const other=(await request<{id:string}>('POST','/nodes',{kind:'document',parentId:folder.id,title:'另一文档共享同一事项'})).data;
+  const other={id:(await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2096-03-10',folderId:folder.id})).data.documentId};await request('PATCH',`/documents/${other.id}/settings`,{includeHabits:false});
   const groupId=randomUUID();let otherDoc=(await request<DocumentDTO>('GET',`/documents/${other.id}`)).data;
   await request('PUT',`/documents/${other.id}/content`,{content:{type:'doc',content:[{type:'recordGroup',attrs:{nodeId:randomUUID(),groupId,presentation:'todo'},content:[]},{type:'paragraph'}]},schemaVersion:1,expectedVersion:otherDoc.version,clientMutationId:randomUUID()});
   otherDoc=(await request<DocumentDTO>('GET',`/documents/${other.id}`)).data;
@@ -50,6 +50,6 @@ describe.sequential('习惯开关的引用与事实保留',()=>{
   const content=structuredClone(doc.content);const prune=(node:EditorNode)=>{if(node.content)node.content=node.content.filter(child=>child.attrs?.taskId!==removed.id);for(const child of node.content??[])prune(child);};prune(content);content.content!.push({type:'paragraph',content:[{type:'text',text:'普通正文不变'}]});
   await request('PUT',`/documents/${id}/content`,{content,schemaVersion:1,expectedVersion:doc.version,clientMutationId:randomUUID()});await request('DELETE',`/tasks/${suppressed.id}`);
   await request('PATCH',`/documents/${id}/settings`,{includeHabits:false});await request('PATCH',`/documents/${id}/settings`,{includeHabits:true});
-  const after=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;expect(after.tasks.filter(t=>t.habitId)).toHaveLength(1);expect(after.tasks.some(t=>[removed.id,suppressed.id].includes(t.id))).toBe(false);expect(JSON.stringify(after.content)).toContain('普通正文不变');expect((await request<TaskDTO>('GET',`/tasks/${removed.id}`)).status).toBe(200);
+  const after=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;expect(after.tasks.filter(t=>t.habitId)).toHaveLength(1);expect(after.tasks.some(t=>[removed.id,suppressed.id].includes(t.id))).toBe(false);expect(JSON.stringify(after.content)).toContain('普通正文不变');expect((await request<TaskDTO>('GET',`/tasks/${removed.id}`)).status).toBe(404);
  });
 });
