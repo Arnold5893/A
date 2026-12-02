@@ -417,3 +417,7 @@
 .habits-modal .habits-view{padding:0 14px;max-width:none;margin:0}
 .habits-modal .habits-view .page-heading h1{display:none}
 .habits-modal .habits-view .habits-hint{margin:0 0 10px}
+.settings-details .shortcut-help{grid-template-columns:minmax(0,1fr);max-height:none;overflow:visible;padding:0}
+.settings-details .shortcut-row{flex-wrap:wrap}
+.shortcut-combinations{display:flex;flex-wrap:wrap;align-items:center;gap:7px;max-width:100%}
+.shortcut-combinations .kbd+.kbd{margin-left:0}

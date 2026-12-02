@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Modal } from '../components/ui';
+
 import {
   displayCombo,
   isMac,
@@ -86,17 +86,11 @@ export function ShortcutLayer({ bindings }: { bindings: Record<string, ShortcutH
   return null;
 }
 
-/* ───────────────────────── 帮助弹窗 ───────────────────────── */
+/* ───────────────────────── 设置内容 ───────────────────────── */
 
-export function ShortcutsHelp({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (value: boolean) => void;
-}) {
+export function ShortcutsSettings() {
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="快捷键" wide>
+    <div aria-label="快捷键说明">
       <div className="shortcut-help">
         {SHORTCUT_GROUPS.map((group) => (
           <section key={group.name}>
@@ -104,10 +98,10 @@ export function ShortcutsHelp({
             {group.items.map((item) => (
               <div className="shortcut-row" key={`${group.name}-${item.label}`}>
                 <span>{item.label}</span>
-                <Kbd spec={item.keys} />
+                <div className="shortcut-combinations"><Kbd spec={item.keys} />
                 {item.alts?.map((alt) => (
                   <Kbd key={alt} spec={alt} />
-                ))}
+                ))}</div>
               </div>
             ))}
           </section>
@@ -116,6 +110,6 @@ export function ShortcutsHelp({
       <p className="shortcut-foot">
         在输入框和编辑器里，只有带 {isMac ? '⌘' : 'Ctrl'} 的组合会被拦截；方向键、退格、回车永远交给输入框。
       </p>
-    </Modal>
+    </div>
   );
 }

@@ -71,7 +71,7 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
       { keys: 'Mod+Shift+N', label: '新建文件夹' },
       { keys: 'Mod+,', label: '打开设置' },
       { keys: 'Mod+\\', label: '收起 / 展开侧栏' },
-      { keys: 'F1', label: '查看快捷键' },
+      { keys: 'F1', label: '打开设置中的快捷键' },
       { keys: 'Escape', label: '关闭弹层 / 查找条' },
     ],
   },
@@ -83,6 +83,7 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
         alts: ['Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'],
         label: '按顺序切换侧栏入口（Today / 日历 / 总记录 …）',
       },
+
     ],
   },
   {
