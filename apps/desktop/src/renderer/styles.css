@@ -407,7 +407,13 @@
 .find-bar .icon-button{width:26px;height:26px}
 
 /* ── 习惯弹窗（沿用设置弹窗的形态）────────────── */
-.habits-modal{max-height:62vh;overflow:auto;padding:2px}
+.modal.habits{width:min(960px,calc(100vw - 56px));max-height:88vh;overflow:hidden;display:flex;flex-direction:column;padding:20px 22px 18px}
+.modal.habits .modal-head{flex:0 0 auto;margin-bottom:14px}
+.habits-modal{flex:1;min-height:0;overflow:auto;padding-right:10px;margin-right:-6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.habits-modal::-webkit-scrollbar{width:10px}
+.habits-modal::-webkit-scrollbar-track{background:transparent}
+.habits-modal::-webkit-scrollbar-thumb{background:var(--line);border:3px solid var(--surface);border-radius:8px;background-clip:padding-box}
+.habits-modal::-webkit-scrollbar-thumb:hover{background:var(--muted);border:3px solid var(--surface);background-clip:padding-box}
 .habits-modal .habits-view{padding:0;max-width:none;margin:0}
 .habits-modal .habits-view .page-heading h1{display:none}
 .habits-modal .habits-view .habits-hint{margin:0 0 10px}
