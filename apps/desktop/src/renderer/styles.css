@@ -407,7 +407,7 @@
 .find-bar .icon-button{width:26px;height:26px}
 
 /* ── 习惯弹窗（沿用设置弹窗的形态）────────────── */
-.modal.habits{width:min(960px,calc(100vw - 56px));max-height:88vh;overflow:hidden;display:flex;flex-direction:column;padding:20px 22px 18px}
+.modal.habits{width:min(720px,calc(100vw - 48px));height:min(90vh,1000px);max-height:none;overflow:hidden;display:flex;flex-direction:column;padding:20px 22px 18px}
 .modal.habits .modal-head{flex:0 0 auto;margin-bottom:14px}
 .habits-modal{flex:1;min-height:0;overflow:auto;padding-right:10px;margin-right:-6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .habits-modal::-webkit-scrollbar{width:10px}
