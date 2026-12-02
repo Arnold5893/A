@@ -86,9 +86,9 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
           ...(task.scheduledEnd ? { end: task.scheduledEnd } : {}),
           allDay: !task.scheduledStart,
           classNames: task.completed ? ['event-completed'] : [],
-          backgroundColor: '#fff',
-          borderColor: '#dedede',
-          textColor: task.completed ? '#989898' : '#262626',
+          backgroundColor: 'var(--surface)',
+          borderColor: 'var(--line)',
+          textColor: task.completed ? 'var(--muted)' : 'var(--ink)',
         })) ?? [],
     [query.data],
   );

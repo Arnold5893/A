@@ -63,6 +63,10 @@ jobs:
       - name: 契约一致性（operations ↔ routes）
         run: pnpm check:contract
 
+      # 深色主题下漏白的主要来源是写死的浅色背景，这里做静态守卫
+      - name: 主题变量检查
+        run: pnpm check:theme
+
   # ---------------------------------------------------------------- 密钥扫描
   secrets:
     name: 敏感信息扫描

@@ -27,9 +27,10 @@
     "check:contract": "node scripts/check-contract-sync.mjs",
     "check:migrations": "node scripts/check-migration-drift.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
+    "check:theme": "node scripts/check-theme-colors.mjs",
     "check:audit": "node scripts/audit-gate.mjs",
     "db:shadow": "node scripts/create-shadow-db.mjs",
-    "verify": "pnpm db:generate && pnpm typecheck && pnpm lint && pnpm test && pnpm check:contract && pnpm check:secrets",
+    "verify": "pnpm db:generate && pnpm typecheck && pnpm lint && pnpm test && pnpm check:contract && pnpm check:theme && pnpm check:secrets",
     "dist:linux": "pnpm build:desktop && node scripts/licenses.mjs && electron-builder --config apps/desktop/electron-builder.yml --linux --publish never && node scripts/package-source.mjs && node scripts/checksums.mjs",
     "dist:mac": "pnpm build:desktop && node scripts/licenses.mjs && electron-builder --config apps/desktop/electron-builder.yml --mac --publish never && node scripts/package-source.mjs && node scripts/checksums.mjs"
   },
