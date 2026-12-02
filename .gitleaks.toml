@@ -1,0 +1,33 @@
+# gitleaks 配置：保留默认规则，只豁免「确定不是密钥」的路径与占位值。
+# 目的：去掉误报，真密钥仍然会被拦下。
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "锁文件、构建产物、依赖目录"
+
+# 路径豁免：这些文件里出现的字符串不可能是真实凭证
+paths = [
+  '''pnpm-lock\.yaml''',
+  '''package-lock\.json''',
+  '''yarn\.lock''',
+  '''node_modules/''',
+  '''apps/desktop/out/''',
+  '''apps/api/src/generated/''',
+  '''dist/''',
+  '''coverage/''',
+  '''\.env\.example''',
+  '''\.env\.sample''',
+  '''docs/''',
+  '''.*\.md''',
+  '''apps/desktop/resources/''',
+]
+
+# 值豁免：CI 与本地开发用的固定占位串，在源码和 workflow 里都出现过
+regexes = [
+  '''ci-only-secret''',
+  '''daylight_local''',
+  '''daylight_shadow''',
+  '''127\.0\.0\.1:5432''',
+]
