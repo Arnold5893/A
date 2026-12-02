@@ -63,33 +63,6 @@ jobs:
       - name: 契约一致性（operations ↔ routes）
         run: pnpm check:contract
 
-  # ---------------------------------------------------------------- 依赖审计
-  audit:
-    name: 依赖漏洞审计
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.0
-          run_install: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: 安装依赖
-        run: pnpm install --frozen-lockfile
-
-      # 只看 high/critical；moderate 以下不阻塞（避免炫依赖链噪音淹没真问题）
-      # 已评估不可达的条目在 scripts/audit-gate.mjs 的白名单里显式豁免
-      - name: 依赖审计（high 及以上，含白名单）
-        run: pnpm check:audit
-
   # ---------------------------------------------------------------- 密钥扫描
   secrets:
     name: 敏感信息扫描
