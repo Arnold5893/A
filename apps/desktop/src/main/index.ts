@@ -40,6 +40,20 @@ function registerIPC(){
       case'imports.retry':{const value=z.object({id:uuid,encoding:z.enum(['utf-8','utf-16le','utf-16be','gb18030']).optional()}).parse(input);return imports.retry(value.id,value.encoding);}
       case'imports.cancel':return imports.cancel();
       case'exportFile':{const value=z.object({format:z.enum(['json','md','csv']),documentId:uuid.optional()}).parse(input);return exportFile(value.format,value.documentId);}
+      case'find':{
+        const value=z.object({text:z.string().max(200),forward:z.boolean().default(true),findNext:z.boolean().default(false)}).parse(input);
+        const wc=window!.webContents;
+        if(!value.text){wc.stopFindInPage('clearSelection');return{matches:0,active:0};}
+        return await new Promise<{matches:number;active:number}>(resolve=>{
+          const onFound=(_event:unknown,result:Electron.FoundInPageResult)=>{
+            wc.removeListener('found-in-page',onFound as never);
+            resolve({matches:result.matches,active:result.activeMatchOrdinal});
+          };
+          wc.on('found-in-page',onFound as never);
+          wc.findInPage(value.text,{forward:value.forward,findNext:value.findNext});
+        });
+      }
+      case'findStop':window?.webContents.stopFindInPage('clearSelection');return;
       default:throw new Error('不允许的调用');
     }
   });

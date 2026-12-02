@@ -398,3 +398,16 @@
 @media (max-width:760px){.shortcut-help{grid-template-columns:1fr}}
 .button .kbd{margin-left:6px;background:transparent;border-color:var(--line)}
 .shortcut-row .kbd+.kbd{margin-left:-6px}
+
+/* ── 页内查找条（Ctrl+F）───────────────────── */
+.find-bar{position:fixed;top:64px;right:24px;z-index:60;display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #0000001f}
+.find-bar input{width:210px;border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:13px;background:var(--bg);color:var(--ink);outline:none}
+.find-bar input:focus{border-color:var(--accent)}
+.find-count{font-size:12px;color:var(--muted);min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+.find-bar .icon-button{width:26px;height:26px}
+
+/* ── 习惯弹窗（沿用设置弹窗的形态）────────────── */
+.habits-modal{max-height:62vh;overflow:auto;padding:2px}
+.habits-modal .habits-view{padding:0;max-width:none;margin:0}
+.habits-modal .habits-view .page-heading h1{display:none}
+.habits-modal .habits-view .habits-hint{margin:0 0 10px}

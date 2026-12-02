@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
 import { Modal } from '../components/ui';
 import {
   displayCombo,
@@ -118,9 +118,4 @@ export function ShortcutsHelp({
       </p>
     </Modal>
   );
-}
-
-/** 给菜单项用：左边文字 */
-export function MenuItemLabel({ children }: { children: ReactNode }) {
-  return <span className="menu-item-label">{children}</span>;
 }

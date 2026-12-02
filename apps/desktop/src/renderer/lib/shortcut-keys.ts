@@ -65,13 +65,24 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
   {
     name: '全局',
     items: [
-      { keys: 'Mod+K', label: '搜索' },
+      { keys: 'Mod+K', label: '搜索文档' },
+      { keys: 'Mod+F', label: '页内查找' },
       { keys: 'Mod+N', label: '新建文档' },
       { keys: 'Mod+Shift+N', label: '新建文件夹' },
       { keys: 'Mod+,', label: '打开设置' },
       { keys: 'Mod+\\', label: '收起 / 展开侧栏' },
       { keys: 'F1', label: '查看快捷键' },
-      { keys: 'Escape', label: '关闭弹层' },
+      { keys: 'Escape', label: '关闭弹层 / 查找条' },
+    ],
+  },
+  {
+    name: '跳转',
+    items: [
+      {
+        keys: 'Mod+1',
+        alts: ['Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'],
+        label: '按顺序切换侧栏入口（Today / 日历 / 总记录 …）',
+      },
     ],
   },
   {
