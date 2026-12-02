@@ -1,7 +1,7 @@
 import { db, type Tx } from '../db/index.js';
 import { activeNodeIds, fail } from './common.js';
 import type { TaskDTO } from '../../../../packages/contracts/index.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 export const taskInclude = { entries: true, tags: { include: { tag: true } } } as const;
 export type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 export async function scopeWhere(tx: Tx, ownerId: string, target: 'calendar' | 'records' | 'connected'): Promise<Prisma.TaskWhereInput> {

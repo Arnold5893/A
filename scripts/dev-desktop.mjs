@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import 'dotenv/config';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from 'pg';
 import { localServices, stopChild, portOpen } from './local-services.mjs';
 import { runPnpm } from './pnpm-run.mjs';
 const pnpm=process.env.npm_execpath;
@@ -8,20 +9,35 @@ if(!pnpm)throw new Error('请使用 pnpm dev:desktop 启动');
 const run=args=>runPnpm(pnpm,args);
 let prepared=false,desktop=null,stopping=false;
 const databaseUrl=process.env.DATABASE_URL||'postgresql://daylight:daylight_local@localhost:5432/daylight';
+// 端口能连 ≠ 能查。PostgreSQL 在启动和崩溃恢复阶段就会监听端口，
+// 此时直接跑迁移会报 "the database system is starting up"，
+// 所以这里用一次真实查询来判断是否真的就绪。
+const databaseReachable=async()=>{
+ const client=new Client({connectionString:databaseUrl,connectionTimeoutMillis:1500});
+ try{await client.connect();await client.query('SELECT 1');return true;}
+ catch{return false;}
+ finally{await client.end().catch(()=>{});}
+};
 const prepareDatabase=async()=>{
  if(prepared)return;
  for(const script of ['db:migrate'])await new Promise((resolve,reject)=>{const child=run([script]);child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error(script+' 失败，请检查上方日志')));});
  prepared=true;
 };
-// 只拉起数据库，不启动 API：迁移必须跑在数据库就绪之后、API 启动之前。
+// 只拉起数据库，不启动 API：迁移必须跑在数据库「可查询」之后、API 启动之前。
 async function ensureDatabaseOnly(){
  const dbPort=Number(new URL(databaseUrl).port||5432);
- if(await portOpen(dbPort))return;
+ if(await databaseReachable())return;
+ if(await portOpen(dbPort)){
+  // 端口已打开但查询失败：多半正在启动或恢复，等它，绝不再起第二个实例
+  console.log('A：数据库端口已打开，正在等待可查询…');
+  for(let i=0;i<400;i++){if(await databaseReachable())return;await delay(300);}
+  throw new Error('数据库端口已打开但无法查询，请检查 .local/postgres 日志');
+ }
  const db=run(['dev:db']);
- for(let i=0;i<120;i++){
-  if(await portOpen(dbPort))return;
+ for(let i=0;i<400;i++){
+  if(await databaseReachable())return;
   if(db.exitCode!==null)throw new Error('数据库启动失败，请检查上方日志');
-  await delay(500);
+  await delay(300);
  }
  throw new Error('数据库启动超时');
 }

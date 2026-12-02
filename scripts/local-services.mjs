@@ -18,32 +18,44 @@ export function localServices({port=3001,databaseUrl=process.env.DATABASE_URL,la
  // 若监视整个项目会让 tsx watch 反复重启 API，导致就绪检测超时。
  const start=launch??(kind=>spawn(process.execPath,kind==='database'?['scripts/local-db.mjs']:['--import','tsx','--watch','--watch-path=apps/api/src','--watch-preserve-output','apps/api/src/server.ts'],{stdio:kind==='database'?['inherit','inherit','inherit','ipc']:'inherit',windowsHide:true,env:{...process.env,PORT:String(port)}}));
  const alive=child=>child&&child.exitCode===null&&child.signalCode===null;
- const waitFor=async(check,child,label)=>{for(let i=0;i<300&&!stopping;i++){if(await check())return;if(child&&!alive(child))throw new Error(`${label}进程已退出`);await delay(200);}throw new Error(`${label}未就绪，请检查本地服务日志`);};
- const ensure=()=>{
-  if(pending)return pending;
-  pending=(async()=>{
-   if(stopping||await ready())return;
-   if(!['localhost','127.0.0.1','[::1]'].includes(database.hostname))throw new Error('远程数据库请单独维护 API 服务');
-   if(!await portOpen(Number(database.port||5432))){
-    if(!launch&&Number(database.port||5432)!==5432)throw new Error('自定义数据库端口请先启动对应数据库');
-    if(!alive(dbChild)){log('A：正在恢复本地数据库…');dbChild=start('database');dbChild.once('error',()=>{});}
-    await waitFor(()=>portOpen(5432),dbChild,'数据库');
+  const waitFor=async(check,child,label,limit=300)=>{
+   for(let i=0;i<limit&&!stopping;i++){
+    if(await check())return;
+    if(child&&!alive(child))throw new Error(`${label}进程已退出`);
+    if(i>0&&i%50===0)log(`A：${label}仍在启动中（约 ${Math.round(i*200/1000)} 秒）…`);
+    await delay(200);
    }
-   if(await ready())return;
-   // A borrowed API may be reconnecting to PostgreSQL. Never kill another launcher's process.
-   if(await portOpen(port)){
-     // 端口已占用：可能是上一次启动残留的实例，或本进程刚重启中的实例。
-     // 耐心等待它恢复，不要立刻判定失败。
-     log(`A：${port} 端口已占用，等待服务就绪…`);
-     for(let i=0;i<150&&!stopping;i++){if(await ready())return;await delay(200);}
-     if(!alive(apiChild))throw new Error(`${port} 端口服务未就绪，请检查是否有残留进程`);
-   }
-   if(stopping)return;
-   if(alive(apiChild))await stopChild(apiChild);
-   await prepare();if(stopping)return;
-   log('A：正在恢复本地 API…');apiChild=start('api');apiChild.once('error',()=>{});
-   await waitFor(ready,apiChild,'API');log('A：本地服务已恢复');
-  })().finally(()=>{pending=null;});return pending;
- };
+   throw new Error(`${label}未就绪，请检查本地服务日志`);
+  };
+  const ensure=()=>{
+   if(pending)return pending;
+   pending=(async()=>{
+    if(stopping||await ready())return;
+    if(!['localhost','127.0.0.1','[::1]'].includes(database.hostname))throw new Error('远程数据库请单独维护 API 服务');
+    if(!await portOpen(Number(database.port||5432))){
+     if(!launch&&Number(database.port||5432)!==5432)throw new Error('自定义数据库端口请先启动对应数据库');
+     if(!alive(dbChild)){log('A：正在恢复本地数据库…');dbChild=start('database');dbChild.once('error',()=>{});}
+     await waitFor(()=>portOpen(5432),dbChild,'数据库');
+    }
+    if(await ready())return;
+    // 自己拉起的 API 还活着：它在编译或热重启中，继续等，绝不杀掉重来
+    if(alive(apiChild)){
+     log('A：API 正在启动，继续等待就绪…');
+     await waitFor(ready,apiChild,'API',900);
+     log('A：本地服务已恢复');
+     return;
+    }
+    // 端口被别的进程占着：只能等，不能动别人的进程
+    if(await portOpen(port)){
+     log(`A：${port} 端口已被占用，等待服务就绪…`);
+     await waitFor(ready,null,'API',600);
+     throw new Error(`${port} 端口被占用且未就绪，请关闭占用该端口的进程后重试`);
+    }
+    if(stopping)return;
+    await prepare();if(stopping)return;
+    log('A：正在恢复本地 API…');apiChild=start('api');apiChild.once('error',()=>{});
+    await waitFor(ready,apiChild,'API',900);log('A：本地服务已恢复');
+   })().finally(()=>{pending=null;});return pending;
+  };
  return {ensure,ready,startMonitoring(){if(!timer)timer=setInterval(()=>void ensure().catch(error=>log('A：'+error.message)),pollMs);},async stop(){stopping=true;if(timer)clearInterval(timer);await pending?.catch(()=>{});await stopChild(apiChild);await stopChild(dbChild);}};
 }
