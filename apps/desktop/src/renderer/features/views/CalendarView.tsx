@@ -231,6 +231,7 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
               )}
               eventDisplay="block"
               moreLinkClass="a-more-link"
+              moreLinkDidMount={info=>{info.el.setAttribute('data-no-tooltip','');info.el.removeAttribute('title');}}
               fixedWeekCount={false}
               dayMaxEvents
               editable

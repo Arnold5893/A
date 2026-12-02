@@ -51,7 +51,7 @@ function Workspace({onLogout}:{onLogout:()=>void}){
  const query=useQuery({queryKey:['bootstrap'],queryFn:()=>api<BootstrapDTO>('bootstrap')});const data=query.data;
  // 启动时应用已保存的主题（避免每次都要打开设置才生效）
  const themeQuery=useQuery({queryKey:['theme'],queryFn:()=>api<{settings:{themeId?:string}}|null>('preference',{contextKey:'interface-theme'})});
- useEffect(()=>{const id=themeQuery.data?.settings?.themeId;if(id)applyTheme(id);},[themeQuery.data]);const notify=useCallback((value:string)=>setNotice(value),[]);useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),6000);return()=>clearTimeout(t);},[notice]);
+ useEffect(()=>{if(themeQuery.isSuccess)applyTheme(themeQuery.data?.settings?.themeId??defaultThemeId);},[themeQuery.data,themeQuery.isSuccess]);const notify=useCallback((value:string)=>setNotice(value),[]);useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),6000);return()=>clearTimeout(t);},[notice]);
  const act=async<T,>(fn:()=>Promise<T>)=>{try{return await fn();}catch(e){notify((e as Error).message);return undefined;}};
  const [selectedPlanDate,setSelectedPlanDate]=useState<string|null>(null);
  const navigate=useCallback((next:Route)=>{setDetail(null);if(next.kind==='today')setSelectedPlanDate(null);setRoute(next);},[]);const refresh=useCallback(()=>query.refetch(),[query.refetch]);

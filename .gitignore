@@ -9,6 +9,8 @@ coverage/
 test-results/
 playwright-report/
 apps/api/generated/
+# Legacy Prisma output from before the generator path was moved
+apps/api/src/generated/
 .local/
 *.log
 界面交互原型_v0.5.html

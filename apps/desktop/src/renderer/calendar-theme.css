@@ -1,40 +1,39 @@
-.calendar-view{
-  /* FullCalendar monarch 主题变量映射到本项目的语义变量，
+.calendar-view{/* FullCalendar monarch 主题变量映射到本项目的语义变量，
      保证换主题（含深色）时日历同步变化 */
-  --fc-monarch-primary:var(--accent);
+  --fc-monarch-primary:var(--theme-accent,#565656);
   --fc-monarch-primary-foreground:#fff;
-  --fc-monarch-primary-over:var(--accent-hover);
-  --fc-monarch-primary-down:var(--accent-hover);
-  --fc-monarch-secondary:var(--accent-soft);
-  --fc-monarch-secondary-foreground:var(--accent-text);
-  --fc-monarch-secondary-over:var(--hover);
-  --fc-monarch-secondary-down:var(--line);
-  --fc-monarch-tertiary:var(--muted);
+  --fc-monarch-primary-over:var(--theme-accent-hover,#656565);
+  --fc-monarch-primary-down:var(--theme-accent-hover,#717171);
+  --fc-monarch-secondary:var(--theme-accent-soft,#ebebeb);
+  --fc-monarch-secondary-foreground:var(--theme-accent-text,#585858);
+  --fc-monarch-secondary-over:var(--theme-hover,#e5e5e5);
+  --fc-monarch-secondary-down:var(--theme-line,#d9d9d9);
+  --fc-monarch-tertiary:var(--theme-muted,#737373);
   --fc-monarch-tertiary-foreground:#fff;
-  --fc-monarch-event:var(--surface);
-  --fc-monarch-event-contrast:var(--ink);
-  --fc-monarch-highlight:var(--hover);
-  --fc-monarch-now:var(--muted);
-  --fc-monarch-selected:var(--accent);
+  --fc-monarch-event:var(--theme-surface,#fff);
+  --fc-monarch-event-contrast:var(--theme-ink,#343434);
+  --fc-monarch-highlight:var(--theme-hover,#eeeeee);
+  --fc-monarch-now:var(--theme-muted,#737373);
+  --fc-monarch-selected:var(--theme-accent,#545454);
   --fc-monarch-selected-foreground:#fff;
-  --fc-monarch-selected-over:var(--accent-hover);
-  --fc-monarch-selected-down:var(--accent-hover);
-  --fc-monarch-outline:var(--line);
-  --fc-monarch-popover:var(--surface);
-  --fc-monarch-background:var(--surface);
-  --fc-monarch-faint:var(--bg);
-  --fc-monarch-muted:var(--hover);
-  --fc-monarch-strong:var(--line);
-  --fc-monarch-stronger:var(--line);
-  --fc-monarch-strongest:var(--line);
-  --fc-monarch-foreground:var(--ink);
-  --fc-monarch-faint-foreground:var(--faint);
-  --fc-monarch-muted-foreground:var(--muted);
-  --fc-monarch-border:var(--line);
-  --fc-monarch-strong-border:var(--line);
+  --fc-monarch-selected-over:var(--theme-accent-hover,#666666);
+  --fc-monarch-selected-down:var(--theme-accent-hover,#717171);
+  --fc-monarch-outline:var(--theme-line,#b1b1b1);
+  --fc-monarch-popover:var(--theme-surface,#fff);
+  --fc-monarch-background:var(--theme-surface,#fff);
+  --fc-monarch-faint:var(--theme-bg,#f9f9f9);
+  --fc-monarch-muted:var(--theme-hover,#efefef);
+  --fc-monarch-strong:var(--theme-line,#dbdbdb);
+  --fc-monarch-stronger:var(--theme-line,#cacaca);
+  --fc-monarch-strongest:var(--theme-line,#b9b9b9);
+  --fc-monarch-foreground:var(--theme-ink,#525252);
+  --fc-monarch-faint-foreground:var(--theme-faint,#bdbdbd);
+  --fc-monarch-muted-foreground:var(--theme-muted,#a6a6a6);
+  --fc-monarch-border:var(--theme-line,#e6e6e6);
+  --fc-monarch-strong-border:var(--theme-line,#d5d5d5)
 }
-.calendar-view .a-day-top{justify-content:flex-end!important;text-align:right!important;padding:5px 7px;font-size:12px}.calendar-view .a-day-top>*{margin-left:auto}.calendar-view .a-day-header{font-size:12px;color:var(--muted);font-weight:400;padding:7px}.calendar-view .a-weekend{background:var(--hover)}.calendar-view .a-today .a-day-top{font-weight:600;color:var(--ink);background:var(--hover)}.calendar-view .a-calendar-event{border:1px solid var(--line)!important;background:var(--surface)!important;border-radius:3px!important;box-shadow:0 1px 2px #00000003;padding:2px 6px!important;margin:2px 5px!important;font-size:12px!important;line-height:20px!important;color:var(--ink)!important;cursor:pointer}.calendar-view .a-calendar-event.event-completed{color:var(--muted)!important;opacity:.65}.calendar-view .a-more-link{font-size:11px!important;color:var(--muted)!important;margin:3px 7px!important;font-weight:400!important}.calendar-view [class*=fc-monarch]{border-radius:3px}
-.calendar-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:35px;align-items:center;text-align:center;background:var(--surface);color:var(--muted);font-size:14px;font-weight:400;border:0}
+.calendar-view .a-day-top{justify-content:flex-end!important;text-align:right!important;padding:5px 7px;font-size:12px}.calendar-view .a-day-top>*{margin-left:auto}.calendar-view .a-day-header{font-size:12px;color:var(--theme-muted,#969696);font-weight:400;padding:7px}.calendar-view .a-weekend{background:var(--theme-hover,#fafafa)}.calendar-view .a-today .a-day-top{font-weight:600;color:var(--theme-ink,#343434);background:var(--theme-hover,#f4f4f4)}.calendar-view .a-calendar-event{border:1px solid var(--theme-line,#e0e0e0)!important;background:var(--theme-surface,#fff)!important;border-radius:3px!important;box-shadow:0 1px 2px #00000003;padding:2px 6px!important;margin:2px 5px!important;font-size:12px!important;line-height:20px!important;color:var(--theme-ink,#525252)!important;cursor:pointer}.calendar-view .a-calendar-event.event-completed{color:var(--theme-muted,#a6a6a6)!important;opacity:.65}.calendar-view .a-more-link{font-size:11px!important;color:var(--theme-muted,#a6a6a6)!important;margin:3px 7px!important;font-weight:400!important}.calendar-view [class*=fc-monarch]{border-radius:3px}
+.calendar-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:35px;align-items:center;text-align:center;background:var(--theme-surface,#fff);color:var(--theme-muted,#999);font-size:14px;font-weight:400;border:0}
 .calendar-view:not(.embedded) .month-calendar-grid .fc{height:calc(100vh - 177px)!important;min-height:585px}
 .calendar-view .calendar-date-label{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:2px;min-width:0;max-width:100%;background:transparent;color:inherit}
 .calendar-view .calendar-month-label{white-space:nowrap;font-weight:400;color:#929292;line-height:24px}

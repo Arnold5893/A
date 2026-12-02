@@ -62,8 +62,8 @@ export const themes: Theme[] = [
   {
     id: 'mono',
     name: '黑白',
-    swatch: ['#ffffff', '#ececec', '#343434'],
-    vars: { ...grays, '--sidebar': '#f7f7f7', '--hover': '#f0f0f0', '--accent': '#343434', '--accent-hover': '#4d4d4d', '--accent-contrast': '#ffffff', '--accent-soft': '#ececec', '--accent-text': '#2b2b2b' },
+    swatch: ['#ffffff', '#e9e9e9', '#262626'],
+    vars: { ...grays, '--ink':'#262626', '--muted':'#a3a3a3', '--faint':'#b4b4b4', '--line':'#e9e9e9', '--sidebar': '#f7f7f7', '--hover': '#f1f1f1', '--accent': '#262626', '--accent-hover': '#454545', '--accent-contrast': '#ffffff', '--accent-soft': '#ececec', '--accent-text': '#2b2b2b' },
   },
   {
     id: 'ocean',
@@ -129,7 +129,14 @@ export function applyTheme(input: Theme | string) {
   const theme = typeof input === 'string' ? resolveTheme({ themeId: input }) : input;
   if (!theme || !theme.vars) return;
   const root = document.documentElement;
-  for (const [key, value] of Object.entries(theme.vars)) root.style.setProperty(key, value);
+  for (const [key, value] of Object.entries(theme.vars)) {
+    root.style.setProperty(key, value);
+    // The mono palette uses each component's original gray as the CSS fallback.
+    // Optional themes override those colors without flattening the mono palette.
+    const override = `--theme-${key.slice(2)}`;
+    if (theme.id === 'mono') root.style.removeProperty(override);
+    else root.style.setProperty(override, value);
+  }
   root.dataset.theme = theme.id;
   root.style.colorScheme = theme.id === 'ink' ? 'dark' : 'light';
 }
