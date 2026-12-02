@@ -26,6 +26,8 @@ import { today, shiftDay } from '../../../../../../packages/date/index.js';
 import { allTasks, api, invalidate, patchTask, useAction, useApp } from '../../lib/api';
 import { ContextCard, type CardPoint } from '../../components/ContextCard';
 import { IconButton, LoadState } from '../../components/ui';
+import { Kbd, useShortcuts } from '../../lib/shortcuts';
+import { displayCombo } from '../../lib/shortcut-keys';
 
 const plugins = [theme, dayGrid, timeGrid, interaction];
 
@@ -50,6 +52,28 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
     queryKey: ['calendar', range.start, range.end],
     queryFn: () => allTasks('calendar', range),
   });
+
+  useShortcuts({
+    '[': () => ref.current?.getApi().prev(),
+    ']': () => ref.current?.getApi().next(),
+    'Mod+ArrowLeft': () => ref.current?.getApi().prev(),
+    'Mod+ArrowRight': () => ref.current?.getApi().next(),
+    'Alt+ArrowLeft': () => ref.current?.getApi().prev(),
+    'Alt+ArrowRight': () => ref.current?.getApi().next(),
+    'T': () => ref.current?.getApi().today(),
+    'M': () => {
+      setMode('dayGridMonth');
+      ref.current?.getApi().changeView('dayGridMonth');
+    },
+    'W': () => {
+      setMode('timeGridWeek');
+      ref.current?.getApi().changeView('timeGridWeek');
+    },
+    'D': () => {
+      setMode('timeGridDay');
+      ref.current?.getApi().changeView('timeGridDay');
+    },
+  }, !embedded);
 
   const events = useMemo(
     () =>
@@ -113,13 +137,14 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
       <div className="calendar-toolbar">
         <h2>{title}</h2>
         <div className="calendar-nav">
-          <button className="button" onClick={() => ref.current?.getApi().today()}>
+          <button className="button" title="回到今天 (T)" onClick={() => ref.current?.getApi().today()}>
             今天
+            <Kbd spec="T" />
           </button>
-          <IconButton label="上一时段" onClick={() => ref.current?.getApi().prev()}>
+          <IconButton label={`上一时段 (${displayCombo('[')})`} onClick={() => ref.current?.getApi().prev()}>
             <ChevronLeft size={18} />
           </IconButton>
-          <IconButton label="下一时段" onClick={() => ref.current?.getApi().next()}>
+          <IconButton label={`下一时段 (${displayCombo(']')})`} onClick={() => ref.current?.getApi().next()}>
             <ChevronRight size={18} />
           </IconButton>
         </div>
@@ -133,6 +158,7 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
             <button
               key={key}
               className={mode === key ? 'selected' : ''}
+              title={`${label}视图 (${key === 'dayGridMonth' ? 'M' : key === 'timeGridWeek' ? 'W' : 'D'})`}
               onClick={() => {
                 setMode(key);
                 ref.current?.getApi().changeView(key);

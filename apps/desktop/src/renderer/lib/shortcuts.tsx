@@ -1,0 +1,126 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Modal } from '../components/ui';
+import {
+  displayCombo,
+  isMac,
+  isTypingSensitive,
+  normalizeKey,
+  parseCombo,
+  SHORTCUT_GROUPS,
+  type Combo,
+} from './shortcut-keys';
+
+/* ───────────────────────── 展示 ───────────────────────── */
+
+export function Kbd({ spec, title }: { spec: string; title?: string }) {
+  return (
+    <kbd className="kbd" title={title}>
+      {displayCombo(spec)}
+    </kbd>
+  );
+}
+
+/* ───────────────────────── 匹配 ───────────────────────── */
+
+function matches(event: KeyboardEvent, combo: Combo): boolean {
+  const mod = isMac ? event.metaKey : event.ctrlKey;
+  if (combo.mod !== mod) return false;
+  if (combo.shift !== event.shiftKey) return false;
+  if (combo.alt !== event.altKey) return false;
+  return normalizeKey(event.key) === combo.key;
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return el.isContentEditable === true;
+}
+
+function hasOpenDialog(): boolean {
+  return !!document.querySelector('[role="dialog"][data-state="open"]');
+}
+
+/* ───────────────────────── Hook ───────────────────────── */
+
+export type ShortcutHandler = ((event: KeyboardEvent) => void) | null | undefined;
+
+/**
+ * 绑定一个「组合键 → 动作」表。
+ * - 输入框 / 编辑器里只放行带 Mod 的组合；方向键、退格、回车永不放行
+ * - 弹窗打开时只放行 Escape 和 F1
+ */
+export function useShortcuts(bindings: Record<string, ShortcutHandler>, enabled = true) {
+  const ref = useRef(bindings);
+  ref.current = bindings;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const typing = isTyping(event.target);
+      for (const spec of Object.keys(ref.current)) {
+        const handler = ref.current[spec];
+        if (!handler) continue;
+        const combo = parseCombo(spec);
+        if (!matches(event, combo)) continue;
+        if (typing && (!combo.mod || isTypingSensitive(combo.key))) return;
+        const escape = combo.key === 'Escape';
+        const help = combo.key === 'F1';
+        if (hasOpenDialog() && !escape && !help) return;
+        event.preventDefault();
+        event.stopPropagation();
+        handler(event);
+        return;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enabled]);
+}
+
+/** 只挂载、不渲染任何东西的组件，方便塞进任意 JSX */
+export function ShortcutLayer({ bindings }: { bindings: Record<string, ShortcutHandler> }) {
+  useShortcuts(bindings);
+  return null;
+}
+
+/* ───────────────────────── 帮助弹窗 ───────────────────────── */
+
+export function ShortcutsHelp({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (value: boolean) => void;
+}) {
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title="快捷键" wide>
+      <div className="shortcut-help">
+        {SHORTCUT_GROUPS.map((group) => (
+          <section key={group.name}>
+            <h3>{group.name}</h3>
+            {group.items.map((item) => (
+              <div className="shortcut-row" key={`${group.name}-${item.label}`}>
+                <span>{item.label}</span>
+                <Kbd spec={item.keys} />
+                {item.alts?.map((alt) => (
+                  <Kbd key={alt} spec={alt} />
+                ))}
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
+      <p className="shortcut-foot">
+        在输入框和编辑器里，只有带 {isMac ? '⌘' : 'Ctrl'} 的组合会被拦截；方向键、退格、回车永远交给输入框。
+      </p>
+    </Modal>
+  );
+}
+
+/** 给菜单项用：左边文字 */
+export function MenuItemLabel({ children }: { children: ReactNode }) {
+  return <span className="menu-item-label">{children}</span>;
+}
