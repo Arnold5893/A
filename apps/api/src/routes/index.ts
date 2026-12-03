@@ -18,6 +18,7 @@ import { ensureHabitMaintenance } from '../services/habit-maintenance.js';
 import { updateConnections,readConnectionTree } from '../services/connections.js';
 import { repairPlanCompatibility } from '../services/plan-compatibility.js';
 import { resolveToday } from '../services/today.js';
+import { listTimeSlots, listWeekSlots, upsertTimeSlot, bulkTimeSlots, deleteTimeSlot } from '../services/track.js';
 import { recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
 const uuid = z.string().uuid();
 const listQuery = z.object({ start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
@@ -139,6 +140,17 @@ export async function registerRoutes(app: FastifyInstance) {
   route('PATCH','/comments/:id',({ownerId,params,body})=>changeComment(ownerId,params.id,z.object({body:z.string()}).parse(body).body));
   route('DELETE','/comments/:id',({ownerId,params})=>changeComment(ownerId,params.id));
   route('GET','/analytics',({ownerId,query})=>{const input=z.object({scope:z.enum(['records','connected']).default('records'),start:recordDate,end:recordDate}).parse(query);return analytics(ownerId,input.scope,input.start,input.end);});
+  route('GET','/time-slots',({ownerId,query})=>listTimeSlots(ownerId,z.object({date:recordDate}).strict().parse(query).date));
+  route('GET','/time-slots/week',({ownerId,query})=>{const input=z.object({start:recordDate,end:recordDate}).strict().parse(query);return listWeekSlots(ownerId,input.start,input.end);});
+  route('PUT','/time-slots',({ownerId,body})=>upsertTimeSlot(ownerId,z.object({
+    date:recordDate,hour:z.number().int().min(0).max(23),kind:z.enum(['normal','sleep','untracked','plan']),
+    note:z.string().max(10000).optional(),planTaskId:uuid.nullable().optional(),
+    tasks:z.array(z.object({taskId:uuid,type:z.enum(['work','done'])})).max(50).optional()
+  }).strict().parse(body)));
+  route('POST','/time-slots/bulk',({ownerId,body})=>bulkTimeSlots(ownerId,z.object({
+    date:recordDate,hours:z.array(z.number().int().min(0).max(23)).min(1).max(24),kind:z.enum(['normal','sleep','untracked'])
+  }).strict().parse(body)));
+  route('DELETE','/time-slots/:id',({ownerId,params})=>deleteTimeSlot(ownerId,uuid.parse(params.id)));
   route('PATCH','/settings',async ({ownerId,body})=>{const {timezone,dailyPlanFolderId}=z.object({timezone:z.string().refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true;}catch{return false;}},'时区不合法').optional(),dailyPlanFolderId:uuid.nullable().optional()}).strict().parse(body);if(dailyPlanFolderId)await ownedNode(db,ownerId,dailyPlanFolderId);if(timezone)await db.user.update({where:{id:ownerId},data:{timezone}});return db.userSetting.update({where:{ownerId},data:{dailyPlanFolderId}});});
   route('POST','/imports/documents',({ownerId,body})=>importDocument(ownerId,body));
   route('GET','/imports/receipts/:id',({ownerId,params})=>db.importReceipt.findUnique({where:{ownerId_clientImportId:{ownerId,clientImportId:uuid.parse(params.id)}}}));
