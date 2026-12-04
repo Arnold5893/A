@@ -29,6 +29,7 @@ test('Electron 本地界面：注册 → 今天 → 日历 → 总记录 → 双
   await writeFile(md,'# 导入的中文标题\n\n- [x] 普通勾选\n\n**粗体内容**');await writeFile(txt,'纯文本内容\n# 不推断标题');
   await writeFile(docx,zipSync({'[Content_Types].xml':strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),'word/document.xml':strToU8('<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word 中文正文</w:t></w:r></w:p></w:body></w:document>')}));
   await owner.evaluate(({dialog},paths)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:paths});},[md,txt,docx]);
+  await page.locator('.file-tree .tree-label').filter({hasText:/^文档$/}).first().click();
   await page.getByRole('button',{name:'新建',exact:true}).click();await page.getByRole('button',{name:'导入文件',exact:true}).click();await page.getByRole('button',{name:'选择本地文件',exact:true}).click();await page.getByRole('button',{name:'开始导入',exact:true}).click();
   await expect.poll(async()=>page.evaluate(async()=>{const results=await window.aDesktop!.imports.status();return results.filter(r=>r.documentId).length;}),{timeout:20000}).toBe(3);
   await page.screenshot({path:'docs/screenshots/imports.png'});

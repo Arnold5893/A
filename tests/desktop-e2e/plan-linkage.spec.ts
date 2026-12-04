@@ -46,7 +46,7 @@ test('每日计划框、正文隔离、输入法与改期撤销',async()=>{
   await expect(page.locator('.plan-drag,[data-task-drag-handle]')).toHaveCount(0);
   await page.locator('.record-group').first().click({button:'right',position:{x:8,y:8}});await page.getByRole('button',{name:'转为普通清单',exact:true}).click();await expect(page.locator('.record-group')).toHaveCount(1);await expect(page.getByText('已保存',{exact:true})).toBeVisible();
   await page.getByLabel('文档正文').locator(':scope > p').last().click();await page.keyboard.press('Control+z');await expect(page.locator('.record-group')).toHaveCount(2);await expect(page.locator(`[data-task-id="${ids.taskId}"]`)).toBeVisible();
-  await page.getByRole('button',{name:'新建',exact:true}).click();await page.getByRole('button',{name:'新建文档',exact:true}).click();await expect(page.getByLabel('文档标题')).toHaveValue('未命名');
+  await page.keyboard.press('Control+n');await expect(page.getByLabel('文档标题')).toHaveValue('未命名');
   await page.getByLabel('文档正文').click({button:'right'});await expect(page.getByRole('button',{name:'插入计划框',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'转为计划框',exact:true})).toHaveCount(0);await page.keyboard.press('Escape');
   await page.getByLabel('文档正文').click();await page.keyboard.type('[ ] ');await page.keyboard.type('只是正文');await page.keyboard.press('Control+s');await expect(page.getByText('已保存',{exact:true})).toBeVisible();await expect(page.locator('.record-group')).toHaveCount(0);
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1920,1080));await page.screenshot({path:'docs/screenshots/ordinary-markdown-1920.png'});

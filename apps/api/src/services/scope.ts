@@ -1,6 +1,7 @@
+import { recordProperty, compareRecordValues, type SortValue } from '../../../../packages/records/sorting.js';
 import { db, type Tx } from '../db/index.js';
 import { activeNodeIds, fail } from './common.js';
-import type { TaskDTO } from '../../../../packages/contracts/index.js';
+import type { FieldDTO, TaskDTO } from '../../../../packages/contracts/index.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 export const taskInclude = { entries: true, tags: { include: { tag: true } } } as const;
 export type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
@@ -66,17 +67,35 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
     ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[{completed:query.completion==='completed'}]:[])] };
   const preference=target==='records'&&!query.sort?await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId:viewerId,contextKey:viewerId===ownerId?'records':`shared-${ownerId}`}}}):null;const manual=(preference?.settings as {rowOrder?:string[]}|undefined)?.rowOrder??[];
   const sort = query.sort ?? (target === 'records' ? manual.length?'__manual':'createdAt' : 'id'); const direction = query.direction ?? (sort==='__manual'?'asc':target === 'records' ? 'desc' : 'asc');
-  const simple = ['createdAt','id','title','recordDate','estimatedMinutes','completed','progressPercent','reflection'].includes(sort);
-  let items: TaskWithRelations[];
-  if (simple) items = await db.task.findMany({ where, include: taskInclude, orderBy: [{ [sort]: direction }, ...(sort !== 'id' ? [{ id: 'asc' as const }] : [])], take: (query.limit ?? 50) + 1, ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}) });
+  const fields=await db.customField.findMany({where:{ownerId,archivedAt:null}});
+  const property=recordProperty(sort,fields as FieldDTO[]);
+  const internal=['createdAt','id','__manual'].includes(sort);
+  if(!property&&!internal)fail('BAD_SORT','排序属性不存在或已删除');
+  let items:TaskWithRelations[];
+  if(['createdAt','id','recordDate','progressPercent','completed'].includes(sort))items=await db.task.findMany({where,include:taskInclude,orderBy:[{[sort]:['recordDate','progressPercent','completed'].includes(sort)?{sort:direction,nulls:'last'}:direction},...(sort!=='id'?[{id:'asc' as const}]:[])],take:(query.limit??50)+1,...(query.cursor?{cursor:{id:query.cursor},skip:1}:{})});
   else {
-    // Aggregate/custom sort stays server-side; only the selected page is serialized.
-    const candidates = await db.task.findMany({ where, select: { id:true, customValues:true, linkedDocumentId:true, entries:{select:{durationSeconds:true}}, tags:{select:{tag:{select:{name:true}}}} } });
-    const labels = sort === 'linkedDocumentLabel' ? new Map((await db.node.findMany({where:{ownerId},select:{id:true,title:true}})).map(n=>[n.id,n.title])) : new Map<string,string>();
-    const value = (t: typeof candidates[number]): unknown => sort === '__manual' ? (manual.includes(t.id)?manual.indexOf(t.id):Number.MAX_SAFE_INTEGER) : sort === 'actualSeconds' ? t.entries.reduce((sum,e)=>sum+(e.durationSeconds??0),0) : sort === 'tags' ? t.tags.map(t=>t.tag.name).sort().join(',') : sort === 'linkedDocumentLabel' ? labels.get(t.linkedDocumentId??'')??'' : (t.customValues as Record<string,unknown>)[sort];
-    candidates.sort((a,b)=>{const x=value(a),y=value(b);const compare=typeof x==='number'&&typeof y==='number'?x-y:String(x??'').localeCompare(String(y??''),'zh-CN',{numeric:true});return (direction==='desc'?-compare:compare)||a.id.localeCompare(b.id);});
-    const offset = query.cursor ? candidates.findIndex(t=>t.id===query.cursor)+1 : 0;const ids=candidates.slice(offset,offset+(query.limit??50)+1).map(t=>t.id);
-    const selected=await db.task.findMany({where:{id:{in:ids}},include:taskInclude});items=ids.map(id=>selected.find(t=>t.id===id)!);
+    // A single server-side comparator orders all matching IDs before pagination.
+    // Only projected sort values are loaded here; full task DTOs are loaded for the selected page.
+    const candidates=await db.task.findMany({where,select:{id:true,title:true,recordDate:true,estimatedMinutes:true,estimatedRaw:true,completed:true,progressPercent:true,reflection:true,customValues:true,linkedDocumentId:true,entries:{select:{durationSeconds:true,rawText:true}},tags:{select:{tag:{select:{name:true}}}}}});
+    const relation=property?.kind==='relation';
+    const labels=relation?new Map((await db.node.findMany({where:{ownerId},select:{id:true,title:true}})).map(node=>[node.id,node.title])):new Map<string,string>();
+    const value=(task:typeof candidates[number]):SortValue=>{
+      if(sort==='__manual')return {value:manual.includes(task.id)?manual.indexOf(task.id):Number.MAX_SAFE_INTEGER};
+      if(sort==='actualSeconds'){
+        const parsed=task.entries.filter(entry=>entry.durationSeconds!==null);if(parsed.length)return {value:parsed.reduce((sum,entry)=>sum+entry.durationSeconds!,0)};
+        const raw=task.entries.map(entry=>entry.rawText?.trim()).filter(Boolean).join(', ');return {value:raw||null,unparsed:!!raw};
+      }
+      if(sort==='estimatedMinutes')return task.estimatedMinutes!==null?{value:task.estimatedMinutes}:{value:task.estimatedRaw,unparsed:!!task.estimatedRaw?.trim()};
+      if(sort==='tags')return {value:task.tags.map(tag=>tag.tag.name)};
+      if(sort==='linkedDocumentLabel')return {value:labels.get(task.linkedDocumentId??'')};
+      if(['title','recordDate','completed','progressPercent','reflection'].includes(sort))return {value:task[sort as 'title'|'recordDate'|'completed'|'progressPercent'|'reflection']};
+      const custom=(task.customValues as TaskDTO['customValues'])[sort];
+      if(relation)return {value:typeof custom==='string'?labels.get(custom):null};
+      return {value:custom as SortValue['value']};
+    };
+    candidates.sort((a,b)=>compareRecordValues(value(a),value(b),property??{kind:'number',label:'手动顺序'},direction==='desc')||a.id.localeCompare(b.id));
+    const offset=query.cursor?candidates.findIndex(task=>task.id===query.cursor)+1:0;const ids=candidates.slice(offset,offset+(query.limit??50)+1).map(task=>task.id);
+    const selected=await db.task.findMany({where:{id:{in:ids}},include:taskInclude});items=ids.map(id=>selected.find(task=>task.id===id)!);
   }
   const more = items.length > (query.limit ?? 50); if (more) items.pop();
   return { data: await Promise.all(items.map(t => toDTO(db, t, viewerId !== ownerId))), meta: { nextCursor: more ? items.at(-1)?.id : null, totalCount: await db.task.count({where}) } };

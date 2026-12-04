@@ -439,3 +439,12 @@
 .record-column-sort .hover-submenu-panel{width:190px}
 
 .record-column-menu{overflow:visible}
+
+.record-sort-menu{width:270px;min-width:270px;max-width:270px;padding:6px}
+.record-sort-menu>input{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:5px;margin-bottom:7px;font-size:14px}
+.record-sort-options{max-height:min(55vh,440px);overflow-y:auto}
+.record-sort-options .menu-item{gap:10px}
+.record-sort-options .menu-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.record-column-property{padding:7px 9px;color:var(--muted);font-size:12px}
+.record-sort-directions{border-top:1px solid var(--line);padding-top:5px;margin-top:5px}
