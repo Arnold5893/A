@@ -1,136 +1,101 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DndContext, PointerSensor, useSensor, useSensors, closestCenter, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { api, invalidate, useAction, useApp } from '../../lib/api';
-import { Modal, Menu, Field } from '../../components/ui';
-import { LiveInput } from '../../components/LiveInput';
-import { ContextCard, type CardPoint } from '../../components/ContextCard';
+import { Check, ChevronUp, Clock, GripVertical, MoreHorizontal, Pencil, Plus, Power, Trash2, X } from 'lucide-react';
+import * as Popover from '@radix-ui/react-popover';
+import type { HabitDTO } from '../../../../../../packages/contracts/index.js';
 import { today } from '../../../../../../packages/date/index.js';
-import { Plus, Clock, Check, MoreHorizontal, Trash2, GripVertical } from 'lucide-react';
+import { api, invalidate, useAction, useApp } from '../../lib/api';
+import { IconButton } from '../../components/ui';
+import { LiveInput } from '../../components/LiveInput';
+import '../../habits-card.css';
 
-type HabitRow = { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeUntil?:string|null; daysOfWeek?:number[]; tags: string[] };
-
-/** 删除确认：习惯本身会被移除，历史打卡记录可选择是否一并清理。 */
-function DeleteHabitDialog({habit, onClose, onConfirm}:{habit:HabitRow|null; onClose:()=>void; onConfirm:(purge:boolean)=>Promise<void>}){
- const [purge,setPurge]=useState(false);const [busy,setBusy]=useState(false);
- const close=()=>{setPurge(false);onClose();};
- return <Modal open={!!habit} onOpenChange={v=>{if(!v)close();}} title="删除习惯">
-  <p className="habit-delete-lead">确定删除习惯「<strong>{habit?.title||''}</strong>」吗？</p>
-  <p className="muted habit-delete-note">删除后该习惯不再出现在每日计划中。</p>
-  <label className="habit-delete-option"><input type="checkbox" checked={purge} onChange={e=>setPurge(e.target.checked)}/><span>同时删除总记录中该习惯的历史打卡记录</span></label>
-  {purge&&<p className="muted habit-delete-warn">勾选后，该习惯已产生的全部打卡记录会从总记录与日历中移除，不可恢复。</p>}
-  <footer className="modal-footer">
-   <button className="button" onClick={close} disabled={busy}>取消</button>
-   <button className="button danger-button" disabled={busy} onClick={async()=>{setBusy(true);try{await onConfirm(purge);}finally{setBusy(false);close();}}}>{busy?'删除中…':'删除'}</button>
-  </footer>
- </Modal>;
+const weekdays = [{day:1,label:'一'},{day:2,label:'二'},{day:3,label:'三'},{day:4,label:'四'},{day:5,label:'五'},{day:6,label:'六'},{day:0,label:'日'}];
+function repeatSummary(habit:HabitDTO) {
+ const days=habit.daysOfWeek??[0,1,2,3,4,5,6];
+ if(days.length===7)return '每天';
+ if(days.length===5&&[1,2,3,4,5].every(day=>days.includes(day)))return '工作日';
+ if(days.length===2&&days.includes(0)&&days.includes(6))return '周末';
+ return '每周'+weekdays.filter(item=>days.includes(item.day)).map(item=>item.label).join('、');
 }
 
-/** 单行习惯：可拖拽排序（grip 手柄），保留启用开关、改名、类型/标签/删除。 */
-function HabitRowDisplay({h, update, onDeleteRequest, sortable}:{
-  h: HabitRow;
-  update:(id:string, patch:Record<string,unknown>)=>Promise<void>;
-  onDeleteRequest:(h:HabitRow)=>void;
-  sortable:boolean;
-}){
- const {notify}=useApp();const {run}=useAction();
- const {attributes,listeners,setNodeRef,transform,transition,isDragging}=useSortable({id:h.id,disabled:!sortable});
- return <div ref={setNodeRef} style={{transform:CSS.Transform.toString(transform),transition}} className={`habit-definition ${h.enabled?'':'is-disabled'} ${isDragging?'is-dragging':''}`}>
-  <button className="habit-grip" aria-label={`拖动排序 ${h.title}`} {...attributes} {...listeners} title="拖动排序"><GripVertical size={14}/></button>
-  <input type="checkbox" checked={h.enabled} aria-label={`启用 ${h.title}`} onChange={e=>void run(()=>update(h.id,{enabled:e.target.checked}))}/>
-  <LiveInput className="habit-name" aria-label="习惯名称" value={h.title} onSave={title=>update(h.id,{title})} onError={e=>notify(e.message)}/>
-  <span className={`habit-type ${h.kind==='duration'?'is-duration':''}`}>{h.kind==='duration'?<><Clock size={13}/>{h.targetMinutes??30} 分钟</>:<><Check size={13}/>打卡</>}</span>
-  {h.tags.length>0&&<span className="habit-tags">{h.tags.map(t=><span className="tag" key={t}>{t}</span>)}</span>}
-  <Menu className="habit-menu-pop" trigger={<button className="button subtle habit-menu" aria-label={`更多操作 ${h.title}`}><MoreHorizontal size={16}/></button>}>
-   <div className="habit-menu-head"><strong>{h.title||'未命名习惯'}</strong><small>修改后立即保存</small></div>
-   <div className="separator"/>
-   <div className="habit-field"><span>完成方式</span><div className="habit-segmented">{(['check','duration'] as const).map(k=><button key={k} className={h.kind===k?'selected':''} onClick={()=>void run(()=>update(h.id,{kind:k,...(k==='duration'&&!h.targetMinutes?{targetMinutes:30}:{})}))}>{k==='check'?'完成打卡':'累计时长'}</button>)}</div></div>
-   {h.kind==='duration'&&<div className="habit-field"><span>目标分钟</span><input type="number" min="1" aria-label="目标分钟" defaultValue={h.targetMinutes??30} onBlur={e=>{const n=Number(e.target.value);if(Number.isFinite(n)&&n>=1)void run(()=>update(h.id,{targetMinutes:n}));}}/></div>}
-   <div className="habit-field"><span>每周重复</span><div className="habit-weekdays">{['日','一','二','三','四','五','六'].map((label,day)=><label key={day}><input type="checkbox" checked={(h.daysOfWeek??[0,1,2,3,4,5,6]).includes(day)} onChange={e=>{const days=e.target.checked?[...(h.daysOfWeek??[]),day]:(h.daysOfWeek??[0,1,2,3,4,5,6]).filter(d=>d!==day);if(days.length)void run(()=>update(h.id,{daysOfWeek:days}));}}/>{label}</label>)}</div></div><div className="habit-field"><span>停止日期</span><input type="date" aria-label="习惯停止日期" defaultValue={h.activeUntil??''} onBlur={e=>void run(()=>update(h.id,{activeUntil:e.target.value||null}))}/></div><div className="habit-field"><span>标签</span><input aria-label="标签" defaultValue={h.tags.join(', ')} placeholder="逗号分隔，如：健康, 学习" onBlur={e=>void run(()=>update(h.id,{tags:e.target.value.split(/[,，]/).map(t=>t.trim()).filter(Boolean)}))}/></div>
-   <div className="separator"/>
-   <button className="menu-item danger" onClick={()=>onDeleteRequest(h)}><Trash2 size={15}/>删除习惯</button>
-  </Menu>
+function TargetMinutes({habit,save}:{habit:HabitDTO;save:(minutes:number)=>Promise<void>}) {
+ const [text,setText]=useState(String(habit.targetMinutes??30)),[error,setError]=useState('');
+ const {run,pending}=useAction();
+ useEffect(()=>setText(String(habit.targetMinutes??30)),[habit.targetMinutes]);
+ const commit=()=>{const value=Number(text);if(!text.trim()||!Number.isFinite(value)||value<1){setError('目标时长至少为 1 分钟');return;}setError('');if(value!==habit.targetMinutes)void run(()=>save(value));};
+ return <div className="hcm-duration">
+  <label htmlFor={'habit-target-'+habit.id}><Clock size={15}/>每日目标</label>
+  <div className="hcm-minute-control"><input id={'habit-target-'+habit.id} aria-label="每日目标分钟" type="number" min="1" step="1" value={text} disabled={pending} onChange={event=>{setText(event.target.value);setError('');}} onBlur={commit} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.blur();}}}/><span>分钟／天</span></div>
+  {error&&<p className="hcm-error" role="alert">{error}</p>}
+  <p>按当天分段用时累计，达到目标自动完成。修改目标影响之后生成的记录，历史用时保持不变。</p>
  </div>;
 }
 
-/** 习惯列表（页面与弹窗共用）。传入 onReorder 时启用拖拽排序。 */
-function HabitList({className, habits, update, onDeleteRequest, onReorder, onRequestCreate}:{
-  className:string;
-  habits:HabitRow[];
-  update:(id:string, patch:Record<string,unknown>)=>Promise<void>;
-  onDeleteRequest:(h:HabitRow)=>void;
-  onReorder?:(ids:string[])=>Promise<void>;
-  onRequestCreate?:()=>void;
-}){
- const [point,setPoint]=useState<CardPoint|null>(null);
- const [selected,setSelected]=useState<string|null>(null);
- const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}));
- const drag = async (event:DragEndEvent)=>{
-   if(!onReorder||!event.over||event.active.id===event.over.id)return;
-   const ids=habits.map(h=>h.id);
-   await onReorder(arrayMove(ids, ids.indexOf(String(event.active.id)), ids.indexOf(String(event.over.id))));
- };
- const body = habits.length===0
-  ? <div className="empty-state">还没有习惯。{onRequestCreate?'点击右上角“新建习惯”开始。':'在空白处右键新建。'}</div>
-  : <SortableContext items={habits.map(h=>h.id)} strategy={verticalListSortingStrategy}>
-     {habits.map(h=><HabitRowDisplay key={h.id} h={h} update={update} onDeleteRequest={onDeleteRequest} sortable={!!onReorder}/>)}
-    </SortableContext>;
- const selectedHabit=selected?habits.find(h=>h.id===selected):undefined;
- return <div className={className} onContextMenu={e=>{e.preventDefault();setSelected(null);setPoint({x:e.clientX,y:e.clientY});}}>
-  {onReorder ? <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={e=>void drag(e)}>{body}</DndContext> : body}
-  <ContextCard point={point} onClose={()=>setPoint(null)}>
-   <button className="menu-item" onClick={()=>{setPoint(null);onRequestCreate?.();}}><Plus size={15}/>新建习惯</button>
-   {selectedHabit&&<button className="menu-item danger" onClick={()=>{setPoint(null);onDeleteRequest(selectedHabit);}}><Trash2 size={15}/>删除习惯</button>}
-  </ContextCard>
+function DeleteConfirmation({habit,confirm,cancel}:{habit:HabitDTO;confirm:(purge:boolean)=>Promise<void>;cancel:()=>void}) {
+ const [purge,setPurge]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ return <div className="hcm-delete" role="group" aria-label={'删除习惯确认 '+habit.title}>
+  <p>删除「{habit.title}」？默认保留已有打卡和用时记录。</p>
+  <label><input type="checkbox" checked={purge} disabled={busy} onChange={event=>setPurge(event.target.checked)}/>同时删除该习惯的历史记录</label>
+  {purge&&<p className="hcm-error">该习惯的历史事项和分段用时将从日历、总记录中移除。</p>}
+  {error&&<p className="hcm-error" role="alert">{error}</p>}
+  <div className="hcm-delete-actions"><button type="button" disabled={busy} onClick={cancel}>取消</button><button type="button" className="danger" disabled={busy} onClick={async()=>{setBusy(true);try{await confirm(purge);}catch(error){setError((error as Error).message);}finally{setBusy(false);}}}>{busy?'删除中…':'删除'}</button></div>
  </div>;
 }
 
-/** 侧栏“习惯”入口：完整增删改查 + 拖拽排序。 */
+function HabitCardRow({habit,expanded,deleting,onExpand,onDelete,onCancelDelete,update,remove}:{habit:HabitDTO;expanded:boolean;deleting:boolean;onExpand:()=>void;onDelete:()=>void;onCancelDelete:()=>void;update:(id:string,patch:Record<string,unknown>)=>Promise<void>;remove:(id:string,purge:boolean)=>Promise<void>}) {
+ const {notify}=useApp(),{run,pending}=useAction();
+ const [tag,setTag]=useState('');
+ const editorRef=useRef<HTMLElement>(null);
+ const focusName=useRef(false);
+ const {attributes,listeners,setNodeRef,transform,transition,isDragging}=useSortable({id:habit.id});
+ const days=habit.daysOfWeek??[0,1,2,3,4,5,6],summary=repeatSummary(habit);
+ const edit=()=>{focusName.current=true;if(!expanded)onExpand();};
+ const toggle=()=>void run(()=>update(habit.id,{enabled:!habit.enabled}));
+ const addTag=()=>{const name=tag.trim();if(!name)return;if(habit.tags.includes(name)){setTag('');return;}void run(async()=>{await update(habit.id,{tags:[...habit.tags,name]});setTag('');});};
+ return <article ref={setNodeRef} data-habit-id={habit.id} style={{transform:CSS.Transform.toString(transform),transition}} className={`hcm-habit ${expanded?'is-expanded':''} ${habit.enabled?'':'is-disabled'} ${isDragging?'is-dragging':''}`}>
+  <div className="hcm-row">
+   <button type="button" className="hcm-grip" aria-label={'拖动排序 '+habit.title} {...attributes} {...listeners}><GripVertical size={13}/></button>
+   <button type="button" role="checkbox" aria-checked={habit.enabled} aria-label={'启用 '+habit.title} className={`hcm-check ${habit.enabled?'is-checked':''}`} disabled={pending} onClick={toggle}>{habit.enabled&&<Check size={16}/>}</button>
+   <button type="button" className="hcm-name" aria-expanded={expanded} title={habit.title} onClick={onExpand}>{habit.title}</button>
+   <span className="hcm-meta" title={habit.enabled?(habit.kind==='duration'?`每日目标 ${habit.targetMinutes??30} 分钟 · ${summary}`:summary):'已停用'}>{habit.enabled?(habit.kind==='duration'?`${habit.targetMinutes??30} 分钟 · ${summary}`:summary):'已停用'}</span>
+   <Popover.Root><Popover.Trigger asChild><IconButton className="hcm-more" label={'更多操作 '+habit.title}><MoreHorizontal size={18}/></IconButton></Popover.Trigger><Popover.Portal><Popover.Content className="popover menu hcm-menu" sideOffset={6} align="end" onCloseAutoFocus={event=>{if(focusName.current){event.preventDefault();focusName.current=false;requestAnimationFrame(()=>editorRef.current?.querySelector<HTMLInputElement>('.hcm-title-input')?.focus({preventScroll:true}));}}}>
+    <Popover.Close asChild><button type="button" className="menu-item" onClick={edit}><Pencil size={14}/>编辑习惯</button></Popover.Close>
+    <Popover.Close asChild><button type="button" className="menu-item" disabled={pending} onClick={toggle}><Power size={14}/>{habit.enabled?'停用习惯':'启用习惯'}</button></Popover.Close>
+    <div className="separator"/><Popover.Close asChild><button type="button" className="menu-item danger" onClick={onDelete}><Trash2 size={14}/>删除习惯</button></Popover.Close>
+   </Popover.Content></Popover.Portal></Popover.Root>
+  </div>
+  {deleting?<DeleteConfirmation habit={habit} confirm={purge=>remove(habit.id,purge)} cancel={onCancelDelete}/>:expanded&&<section ref={editorRef} className="hcm-editor" aria-label={'编辑习惯 '+habit.title}>
+   <LiveInput className="hcm-title-input" aria-label="习惯名称" maxLength={500} value={habit.title} onSave={title=>{if(!title.trim())return Promise.reject(new Error('习惯名称不能为空'));return update(habit.id,{title:title.trim()});}} onError={error=>notify(error.message)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.blur();}}}/>
+   <div className="hcm-field"><div className="hcm-label">完成方式</div><div className="hcm-segment" role="group" aria-label="完成方式">{(['check','duration']as const).map(kind=><button type="button" key={kind} aria-pressed={habit.kind===kind} disabled={pending} className={habit.kind===kind?'selected':''} onClick={()=>void run(()=>update(habit.id,{kind,...(kind==='duration'&&!habit.targetMinutes?{targetMinutes:30}:{})}))}>{kind==='check'?'完成打卡':'累计时长'}</button>)}</div></div>
+   {habit.kind==='duration'&&<TargetMinutes habit={habit} save={targetMinutes=>update(habit.id,{targetMinutes})}/>}
+   <div className="hcm-field"><div className="hcm-label"><span>重复</span><small>{summary}</small></div><div className="hcm-week">{weekdays.map(({day,label})=><button type="button" key={day} aria-label={'星期'+label} aria-pressed={days.includes(day)} className={days.includes(day)?'selected':''} disabled={pending} onClick={()=>{const next=days.includes(day)?days.filter(value=>value!==day):[...days,day];if(!next.length){notify('至少保留一个重复日');return;}void run(()=>update(habit.id,{daysOfWeek:next.sort((a,b)=>a-b)}));}}>{label}</button>)}</div></div>
+   <div className="hcm-tags"><label htmlFor={'habit-tags-'+habit.id}>标签</label><div>{habit.tags.map(name=><span className="hcm-tag" key={name}>{name}<button type="button" disabled={pending} aria-label={'移除标签 '+name} onClick={()=>void run(()=>update(habit.id,{tags:habit.tags.filter(value=>value!==name)}))}><X size={11}/></button></span>)}<input id={'habit-tags-'+habit.id} aria-label={'添加标签 '+habit.title} placeholder="添加标签" value={tag} maxLength={100} disabled={pending} onChange={event=>setTag(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();addTag();}}}/></div></div>
+  </section>}
+ </article>;
+}
+
 export function HabitsView(){
- const {bootstrap,refresh,notify}=useApp();const {run}=useAction();
- const [creating,setCreating]=useState(false);const [name,setName]=useState('');
- const [newKind,setNewKind]=useState<'check'|'duration'>('check');
- const [newTarget,setNewTarget]=useState(30);
- const [pending,setPending]=useState<HabitRow|null>(null);
- // 拖拽期间先用本地顺序，持久化成功后以服务端为准
+ const {bootstrap,refresh,notify}=useApp(),{run,pending}=useAction();
+ const [active,setActive]=useState<string|null>(()=>bootstrap.habits[0]?.id??null),[deleting,setDeleting]=useState<string|null>(null);
+ const [adding,setAdding]=useState(false),[name,setName]=useState(''),[saving,setSaving]=useState(0);
  const [order,setOrder]=useState<string[]|null>(null);
- const habits=bootstrap.habits;
- const sorted=order
-  ? [...habits].sort((a,b)=>{const x=order.indexOf(a.id),y=order.indexOf(b.id);return (x<0?1e9:x)-(y<0?1e9:y);})
-  : habits;
- const active=habits.filter(h=>h.enabled).length;
- const update=async(id:string,patch:Record<string,unknown>)=>{await api('updateHabit',{id,...patch});await refresh();invalidate();};
- const remove=async(id:string,purge:boolean)=>{await api('updateHabit',{id,deleted:true,purge});await refresh();invalidate();notify(purge?'习惯及其打卡记录已删除':'习惯已删除，历史记录保留');};
- const reorder=async(ids:string[])=>{setOrder(ids);try{await api('reorderHabits',{order:ids});await refresh();invalidate();}catch(e){setOrder(null);notify((e as Error).message);}};
- const openCreate=()=>{setName('');setNewKind('check');setNewTarget(30);setCreating(true);};
- const create=()=>{
-  if(!name.trim())return;
-  void run(async()=>{
-   await api('createHabit',{title:name.trim(),kind:newKind,enabled:true,targetMinutes:newKind==='duration'?newTarget:null,activeFrom:today(bootstrap.user.timezone)});
-   await refresh();invalidate();setCreating(false);notify('习惯已创建');
-  });
- };
- return <div className="habits-view">
-  <div className="page-heading"><h1>习惯</h1><span className="spacer"/><button className="button" onClick={openCreate}><Plus size={15}/>新建习惯</button></div>
-  <p className="muted habits-hint">共 {habits.length} 个习惯，{active} 个已启用</p>
-  <HabitList className="habits-list" habits={sorted} update={update} onDeleteRequest={setPending} onReorder={reorder} onRequestCreate={openCreate}/>
-  <Modal open={creating} onOpenChange={setCreating} title="新建习惯">
-   <form onSubmit={e=>{e.preventDefault();create();}}>
-    <Field label="名称"><input autoFocus required aria-label="习惯名称" placeholder="例如：阅读 30 分钟" value={name} onChange={e=>setName(e.target.value)}/></Field>
-    <Field label="完成方式">
-     <div className="habit-segmented habit-segmented-lg" role="radiogroup" aria-label="完成方式">
-      {([['check','完成打卡','每天只需勾选完成'],['duration','累计时长','记录投入时长，可设目标']] as const).map(([k,label,hint])=>
-       <button type="button" role="radio" aria-checked={newKind===k} key={k} className={newKind===k?'selected':''} onClick={()=>setNewKind(k)}>
-        {label}
-        <small>{hint}</small>
-       </button>)}
-     </div>
-    </Field>
-    {newKind==='duration'&&<Field label="目标分钟"><input type="number" min="1" aria-label="目标分钟" value={newTarget} onChange={e=>setNewTarget(Math.max(1,Number(e.target.value)||1))}/></Field>}
-    <footer className="modal-footer"><button type="button" className="button" onClick={()=>setCreating(false)}>取消</button><button className="button primary">创建</button></footer>
-   </form>
-  </Modal>
-  <DeleteHabitDialog habit={pending} onClose={()=>setPending(null)} onConfirm={purge=>remove(pending!.id,purge)}/>
+ const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}));
+ const habits=order?[...bootstrap.habits].sort((a,b)=>{const x=order.indexOf(a.id),y=order.indexOf(b.id);return(x<0?1e9:x)-(y<0?1e9:y);}):bootstrap.habits;
+ const update=async(id:string,patch:Record<string,unknown>)=>{setSaving(count=>count+1);try{await api('updateHabit',{id,...patch});await refresh();invalidate();}finally{setSaving(count=>count-1);}};
+ const remove=async(id:string,purge:boolean)=>{await update(id,{deleted:true,purge});setDeleting(null);if(active===id)setActive(null);notify(purge?'习惯及其历史记录已删除':'习惯已删除，历史记录保留');};
+ const openCreate=()=>{setAdding(true);setName('');setActive(null);setDeleting(null);};
+ const create=async()=>{if(!name.trim())return;const habit=await api<HabitDTO>('createHabit',{title:name.trim(),kind:'check',enabled:true,targetMinutes:null,activeFrom:today(bootstrap.user.timezone),daysOfWeek:[0,1,2,3,4,5,6],tags:[]});await refresh();invalidate();setAdding(false);setName('');setActive(habit.id);notify('习惯已创建');};
+ const reorder=async(event:DragEndEvent)=>{if(!event.over||event.active.id===event.over.id)return;const ids=habits.map(h=>h.id),next=arrayMove(ids,ids.indexOf(String(event.active.id)),ids.indexOf(String(event.over.id)));setOrder(next);try{await api('reorderHabits',{order:next});await refresh();}catch(error){setOrder(null);notify((error as Error).message);}};
+ return <div className="habit-manager">
+  <div className="hcm-list" onContextMenu={event=>{if(!(event.target as Element).closest('input,button')){event.preventDefault();openCreate();}}}>
+   {!habits.length&&<p className="hcm-empty">还没有习惯，点击下方新建。</p>}
+   <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={event=>void reorder(event)}><SortableContext items={habits.map(h=>h.id)} strategy={verticalListSortingStrategy}>
+    {habits.map(habit=><HabitCardRow key={habit.id} habit={habit} expanded={active===habit.id} deleting={deleting===habit.id} update={update} remove={remove} onExpand={()=>{setActive(active===habit.id?null:habit.id);setDeleting(null);}} onDelete={()=>{setDeleting(habit.id);setActive(null);}} onCancelDelete={()=>setDeleting(null)}/>)}
+   </SortableContext></DndContext>
+   {adding?<form className="hcm-add-form" onSubmit={event=>{event.preventDefault();void run(create);}}><input autoFocus aria-label="新习惯名称" placeholder="习惯名称" maxLength={500} required value={name} disabled={pending} onChange={event=>setName(event.target.value)}/><button type="submit" className="hcm-primary" disabled={pending||!name.trim()}>{pending?'创建中…':'创建'}</button><button type="button" className="hcm-cancel" disabled={pending} onClick={()=>setAdding(false)}>取消</button></form>:<button type="button" className="hcm-add" onClick={openCreate}><Plus size={20}/>新建习惯</button>}
+  </div>
+  <footer className="hcm-footer"><span role="status">{saving?'保存中…':`${habits.filter(h=>h.enabled).length} 个已启用 · 共 ${habits.length} 个习惯`}</span><button type="button" aria-label="收起习惯设置" onClick={()=>{setActive(null);setDeleting(null);setAdding(false);}}><ChevronUp size={16}/></button></footer>
  </div>;
 }

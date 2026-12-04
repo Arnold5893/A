@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Sun, Search, CalendarDays, Table2, ChartNoAxesColumn, Repeat, ChevronDown, ChevronRight, FileText, Folder as FolderIcon, Plus, Settings, ChevronsLeft, PanelLeft, Trash2, Upload, LogOut, Link2, X } from 'lucide-react';
+import './settings.css';
+import { UserRound, Keyboard, Info, Sun, Search, CalendarDays, Table2, ChartNoAxesColumn, Repeat, ChevronDown, ChevronRight, FileText, Folder as FolderIcon, Plus, Settings, ChevronsLeft, PanelLeft, Trash2, Upload, LogOut, Link2, X } from 'lucide-react';
 import type { BootstrapDTO, TreeNode, TaskDTO, UserDTO, TodayDTO } from '../../../../packages/contracts/index.js';
 import { today, shiftDay } from '../../../../packages/date/index.js';
 import { patchTask, invalidate, api, bridge, queryClient, openCreatedNode, AppContext, type Route } from './lib/api';
@@ -111,7 +112,9 @@ function Workspace({onLogout}:{onLogout:()=>void}){
 function SettingsDialog({open,onOpenChange,onLogout,category,onCategoryChange}:{open:boolean;onOpenChange:(v:boolean)=>void;onLogout:()=>void;category:string;onCategoryChange:(value:string)=>void}){
  const ctx=ReactUseApp();const interfacePref=useInterfacePreferences();
  const [search,setSearch]=useState('');
- useEffect(()=>{if(open)setSearch('');},[open,category]);
+ const contentRef=useRef<HTMLElement>(null);
+ useEffect(()=>{if(open)setSearch('');},[open]);
+ useEffect(()=>{contentRef.current?.scrollTo(0,0);},[category]);
  const [server,setServer]=useState('');const [zone,setZone]=useState(ctx.bootstrap.user.timezone);const [error,setError]=useState('');
  const [themeId,setThemeId]=useState(defaultThemeId);
  // 打开设置时读取已保存的主题
@@ -119,9 +122,9 @@ function SettingsDialog({open,onOpenChange,onLogout,category,onCategoryChange}:{
  useEffect(()=>{if(open)void bridge().config().then(c=>setServer(c.serverUrl));},[open]);
  const save=async(fn:()=>Promise<unknown>)=>{try{await fn();await ctx.refresh();setError('');ctx.notify('设置已保存');}catch(e){setError((e as Error).message);}};
  const categories=['账户','界面','工作区','快捷键','关于'];const settingSearch:Record<string,string>={'账户':'名称 邮箱 时区 登录 账号','界面':'Today 日历 总记录 数据面板 侧栏 快捷入口 删除 恢复 重新添加 顺序','工作区':'每日计划 文件夹 习惯 备份 导出 服务 地址','快捷键':'键盘 按键 '+SHORTCUT_GROUPS.flatMap(group=>group.items.map(item=>item.label+' '+displayCombo(item.keys))).join(' '),'关于':'版本 A 桌面'};
- return<><Modal wide open={open} onOpenChange={onOpenChange} title="设置"><div className="settings-layout">
- <aside className="settings-navigation"><input aria-label="搜索设置" placeholder="搜索设置" value={search} onChange={e=>setSearch(e.target.value)}/>{categories.filter(c=>(c+' '+settingSearch[c]).toLowerCase().includes(search.toLowerCase())).map(c=><button className={category===c?'selected':''} key={c} onClick={()=>onCategoryChange(c)}>{c}</button>)}</aside>
- <section className="settings-details"><h2>{category}</h2>
+ return<><Modal wide className="settings-modal" open={open} onOpenChange={onOpenChange} title="设置"><div className="settings-layout">
+ <aside className="settings-navigation"><label className="settings-search"><Search size={18}/><input aria-label="搜索设置" placeholder="搜索设置…" value={search} onChange={e=>setSearch(e.target.value)}/></label><div className="settings-navigation-list"><div className="settings-navigation-label">选项</div><nav aria-label="设置分类">{categories.filter(c=>(c+' '+settingSearch[c]).toLowerCase().includes(search.toLowerCase())).map(c=><button type="button" className={category===c?'selected':''} aria-current={category===c?'page':undefined} key={c} onClick={()=>onCategoryChange(c)}>{{'账户':<UserRound size={19}/>,'界面':<Settings size={19}/>,'工作区':<FolderIcon size={19}/>,'快捷键':<Keyboard size={19}/>,'关于':<Info size={19}/>}[c]}<span>{c}</span></button>)}</nav>{!categories.some(c=>(c+' '+settingSearch[c]).toLowerCase().includes(search.toLowerCase()))&&<p className="settings-search-empty">未找到相关设置</p>}</div></aside>
+ <section ref={contentRef} className="settings-details" aria-label={category+'设置'}><div className="settings-content"><h2>{category}</h2>
  {category==='账户'&&<><Field label="名称"><input readOnly value={ctx.bootstrap.user.name}/></Field><Field label="邮箱"><input readOnly value={ctx.bootstrap.user.email}/></Field><Field label="时区"><div className="row"><input value={zone} onChange={e=>setZone(e.target.value)}/><button className="button" onClick={()=>void save(()=>api('settings',{timezone:zone}))}>保存</button></div></Field><button className="button" onClick={()=>void save(async()=>{await bridge().logout();onOpenChange(false);queryClient.clear();onLogout();})}>切换账户 / 邮箱登录</button></>}
  {category==='界面'&&<div className="settings-section">
    <h3>主题色</h3>
@@ -154,6 +157,6 @@ function SettingsDialog({open,onOpenChange,onLogout,category,onCategoryChange}:{
  {category==='工作区'&&<><Field label="每日计划文件夹"><select value={ctx.bootstrap.settings.dailyPlanFolderId??''} onChange={e=>void save(()=>api('settings',{dailyPlanFolderId:e.target.value}))}>{ctx.nodes.filter(n=>n.kind==='folder').map(n=><option value={n.id} key={n.id}>{n.title}</option>)}</select></Field><button className="settings-link" onClick={()=>void save(()=>bridge().exportFile('json'))}>导出空间备份</button><Field label="服务地址"><input type="url" value={server} onChange={e=>setServer(e.target.value)}/></Field><button className="button" onClick={()=>void save(async()=>{await bridge().configure(server);onOpenChange(false);onLogout();})}>更换服务并退出当前账号</button></>}
  {category==='快捷键'&&<ShortcutsSettings/>}
  {category==='关于'&&<p className="settings-description">A · 每日计划与记录<br/>桌面版 1.0.0</p>}
- {error&&<div className="error">{error}</div>}</section></div></Modal></>;
+ {error&&<div className="error">{error}</div>}</div></section></div></Modal></>;
 }
 import { useApp as ReactUseApp } from './lib/api';

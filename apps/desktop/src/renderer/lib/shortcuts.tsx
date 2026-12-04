@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   displayCombo,
@@ -89,10 +90,15 @@ export function ShortcutLayer({ bindings }: { bindings: Record<string, ShortcutH
 /* ───────────────────────── 设置内容 ───────────────────────── */
 
 export function ShortcutsSettings() {
+  const [search,setSearch]=useState('');
+  const term=search.trim().toLocaleLowerCase();
+  const groups=SHORTCUT_GROUPS.map(group=>({...group,items:group.items.filter(item=>(group.name+' '+item.label+' '+[item.keys,...(item.alts??[])].map(displayCombo).join(' ')).toLocaleLowerCase().includes(term))})).filter(group=>group.items.length);
   return (
     <div aria-label="快捷键说明">
+      <label className="settings-search shortcut-search"><Search size={18}/><input aria-label="搜索快捷键" placeholder="搜索操作或按键…" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      {!groups.length&&<p className="settings-search-empty">未找到相关快捷键</p>}
       <div className="shortcut-help">
-        {SHORTCUT_GROUPS.map((group) => (
+        {groups.map((group) => (
           <section key={group.name}>
             <h3>{group.name}</h3>
             {group.items.map((item) => (
