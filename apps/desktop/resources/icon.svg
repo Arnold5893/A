@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect x="10" y="10" width="236" height="236" rx="42" fill="#37352f"/><path d="M58 198 108 58h40l50 140h-35l-10-31h-52l-10 31Zm52-60h34l-17-53Z" fill="white"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!--
+    A · 应用图标
+    深灰圆角底 + 白色描边 A。
+    描边而非实心：小尺寸（16px）下笔画依然均匀清晰，
+    不会出现实心三角形在两腿交汇处糊成一团的问题。
+  -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#37352F"/>
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 两条斜腿 -->
+    <path d="M80 200 L128 58 L176 200" stroke-width="21"/>
+    <!-- 横杠 -->
+    <line x1="100" y1="150" x2="156" y2="150" stroke-width="19"/>
+  </g>
+</svg>

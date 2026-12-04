@@ -61,7 +61,7 @@ function registerIPC(){
 async function createWindow(){
   const stateFile=join(app.getPath('userData'),'window.json');let state:{width:number;height:number;x?:number;y?:number;maximized?:boolean}={width:1440,height:920};try{state={...state,...JSON.parse(await readFile(stateFile,'utf8'))};}catch{/* default window */}
   const {screen}=await import('electron');if(!screen.getAllDisplays().some(d=>state.x!==undefined&&state.y!==undefined&&state.x+100>d.workArea.x&&state.x<d.workArea.x+d.workArea.width&&state.y+100>d.workArea.y&&state.y<d.workArea.y+d.workArea.height)){delete state.x;delete state.y;}
-  window=new BrowserWindow({width:Math.max(900,state.width),height:Math.max(640,state.height),x:state.x,y:state.y,minWidth:850,minHeight:600,title:'A',backgroundColor:'#ffffff',autoHideMenuBar:true,webPreferences:{preload:join(import.meta.dirname,'../preload/index.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+  window=new BrowserWindow({width:Math.max(900,state.width),height:Math.max(640,state.height),x:state.x,y:state.y,minWidth:850,minHeight:600,title:'A',icon:app.isPackaged?undefined:join(import.meta.dirname,'../../resources/icon.png'),backgroundColor:'#ffffff',autoHideMenuBar:true,webPreferences:{preload:join(import.meta.dirname,'../preload/index.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
   if(state.maximized)window.maximize();
   window.webContents.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url))void shell.openExternal(url);return{action:'deny'};});
   window.webContents.on('will-navigate',(event,url)=>{event.preventDefault();if(/^https?:\/\//i.test(url))void shell.openExternal(url);});

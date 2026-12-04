@@ -14,6 +14,9 @@ setlocal
 set "PROJECT=L:\gitpro\A"
 set "NODE24=C:\Users\hasee\AppData\Roaming\fnm\node-versions\v24.22.3\installation"
 set "LOG=%TEMP%\a-dev.log"
+rem If another (zombie) process still holds the log file, fall back so the
+rem launcher never dies just because the log cannot be written.
+2>nul (type nul >>"%LOG%") || set "LOG=%TEMP%\a-dev2.log"
 
 if not exist "%PROJECT%\package.json" (
   echo [%date% %time%] ERROR project not found: %PROJECT%>>"%LOG%"

@@ -1,9 +1,29 @@
 import { spawn } from 'node:child_process';
 import 'dotenv/config';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
 import { localServices, stopChild, portOpen } from './local-services.mjs';
 import { runPnpm } from './pnpm-run.mjs';
+// 新克隆没有 .env（被 gitignore），API 会因缺少 BETTER_AUTH_SECRET 直接退出，
+// 表现为「窗口打开后一片空白」。这里在启动前自检并补一个可用的密钥。
+function ensureEnv() {
+  const envPath = '.env';
+  const examplePath = '.env.example';
+  const secretOf = (text) => (text.match(/^BETTER_AUTH_SECRET=(.*)$/m)?.[1] ?? '').trim();
+  const current = existsSync(envPath) ? readFileSync(envPath, 'utf8') : null;
+  const secret = current ? secretOf(current) : '';
+  if (current !== null && secret.length >= 32 && !secret.includes('replace-with')) return;
+  const base = current ?? (existsSync(examplePath) ? readFileSync(examplePath, 'utf8') : '');
+  const next = randomBytes(32).toString('hex');
+  const text = /^BETTER_AUTH_SECRET=/m.test(base)
+    ? base.replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET=${next}`)
+    : `${base}${base.endsWith('\n') ? '' : '\n'}BETTER_AUTH_SECRET=${next}\n`;
+  writeFileSync(envPath, text);
+  console.log(`A：${current === null ? '已从 .env.example 创建 .env' : '已修复 .env 中的 BETTER_AUTH_SECRET'}`);
+}
+ensureEnv();
 const pnpm=process.env.npm_execpath;
 if(!pnpm)throw new Error('请使用 pnpm dev:desktop 启动');
 const run=args=>runPnpm(pnpm,args);

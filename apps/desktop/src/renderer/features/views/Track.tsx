@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { formatInTimeZone } from 'date-fns-tz';
-import { Plus, RefreshCw, Moon, Clock } from 'lucide-react';
+import { Plus, RefreshCw, Moon, Clock, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { TaskDTO, TimeSlotDTO, TimeSlotTaskType, WeekSlotsDTO } from '../../../../../../packages/contracts/index.js';
 import { shiftDay } from '../../../../../../packages/date/index.js';
 import { allTasks, api, queryClient, useApp } from '../../lib/api';
@@ -52,9 +52,31 @@ export function Track() {
   const { bootstrap } = useApp();
   const zone = bootstrap.user.timezone;
   const [sessionNow] = useState(() => new Date());
+  const [now, setNow] = useState(sessionNow);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [lastSeen] = useState<string | null>(() => readLastSeen());
-  const date = formatInTimeZone(sessionNow, zone, 'yyyy-MM-dd');
-  const currentHour = Number(formatInTimeZone(sessionNow, zone, 'H'));
+  const [dayOffset, setDayOffset] = useState(0);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const prevDay = event.key === '[' || ((event.ctrlKey || event.metaKey) && event.key === 'ArrowLeft');
+      const nextDay = event.key === ']' || ((event.ctrlKey || event.metaKey) && event.key === 'ArrowRight');
+      if (!prevDay && !nextDay) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDayOffset(value => (prevDay ? value + 1 : Math.max(0, value - 1)));
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  const today = formatInTimeZone(now, zone, 'yyyy-MM-dd');
+  const date = dayOffset === 0 ? today : shiftDay(today, -dayOffset);
+  const isToday = dayOffset === 0;
+  const currentHour = Number(formatInTimeZone(now, zone, 'H'));
 
   const slotsQuery = useQuery({ queryKey: ['track', date], queryFn: () => api<TimeSlotDTO[]>('listTimeSlots', { date }) });
   const tasksQuery = useQuery({ queryKey: ['track-tasks', date], queryFn: () => allTasks('calendar', { start: date, end: date }) });
@@ -74,14 +96,14 @@ export function Track() {
   const awayHours = Math.max(1, dayDiff * 24 + currentHour - startHour);
   const candidates = useMemo(() => {
     const result: CatchupItem[] = [];
-    if (startDate > date) return result;
+    if (!isToday || startDate > date) return result;
     for (let day = startDate; day <= date; day = shiftDay(day, 1)) {
       const from = day === startDate ? startHour : 0;
       const to = day === date ? currentHour : 24;
       for (let hour = from; hour < to; hour++) result.push({ date: day, hour, key: `${day}:${hour}` });
     }
     return result;
-  }, [startDate, startHour, date, currentHour]);
+  }, [isToday, startDate, startHour, date, currentHour]);
   const catchupQuery = useQuery({
     queryKey: ['track-catchup', startDate, date],
     queryFn: () => api<WeekSlotsDTO>('listWeekSlots', { start: startDate, end: date }),
@@ -107,6 +129,24 @@ export function Track() {
   const [catchupBusy, setCatchupBusy] = useState(false);
   const [focusCatchupKey, setFocusCatchupKey] = useState<string | null>(null);
   const [openPastHour, setOpenPastHour] = useState<number | null>(null);
+  useEffect(() => {
+    if (openPastHour === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('.track-past-split')) return;
+      const cell = target.closest('[data-hour]');
+      if (cell && Number(cell.getAttribute('data-hour')) === openPastHour) return;
+      setOpenPastHour(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpenPastHour(null); };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openPastHour]);
   const [detailCard, setDetailCard] = useState<{ slot: TimeSlotDTO; left: number; top: number } | null>(null);
   const [noteEditorHour, setNoteEditorHour] = useState<number | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -117,8 +157,10 @@ export function Track() {
   const detailRef = useRef<HTMLDivElement>(null);
   const noteClosedRef = useRef(false);
 
-  const wheelItems: WheelItem[] = tasks.length
-    ? tasks.map(task => ({ key: `task:${task.id}`, kind: 'task' as const, taskId: task.id, title: task.title }))
+  const habitTitles = new Set(bootstrap.habits.map(habit => habit.title));
+  const wheelTasks = tasks.filter(task => !task.habitId && !habitTitles.has(task.title));
+  const wheelItems: WheelItem[] = wheelTasks.length
+    ? wheelTasks.map(task => ({ key: `task:${task.id}`, kind: 'task' as const, taskId: task.id, title: task.title }))
     : [{ key: 'empty', kind: 'empty' as const, title: '' }];
   const wheelCount = wheelItems.length;
   const activeIndex = wheelCount ? Math.min(Math.max(selectedIndex, 0), wheelCount - 1) : 0;
@@ -234,7 +276,26 @@ export function Track() {
   const writeNormal = (hour: number, slotTasks: { taskId: string; type: TimeSlotTaskType }[]) =>
     commitSlot(hour, { kind: 'normal', note: slotMap.get(hour)?.note ?? '', tasks: slotTasks });
 
+  const removeSlotTask = (hour: number, taskId: string) => {
+    const slot = slotMap.get(hour);
+    if (!slot) return Promise.resolve();
+    const tasks = slot.tasks.filter(item => item.taskId !== taskId).map(item => ({ taskId: item.taskId, type: item.type }));
+    return commitSlot(hour, { kind: 'normal', note: slot.note, tasks });
+  };
+
   const writePlan = (hour: number, planTaskId: string) => commitSlot(hour, { kind: 'plan', planTaskId });
+
+  const removePlan = async (hour: number) => {
+    if (!isToday || hour <= currentHour) return;
+    const slot = slotMap.get(hour);
+    if (!slot || slot.kind !== 'plan') return;
+    try {
+      await api('deleteTimeSlot', { id: slot.id });
+      await refreshSlots();
+    } catch (error) {
+      console.error(error);
+    }
+  };
 
   const openNoteEditor = (hour: number) => {
     const slot = slotMap.get(hour);
@@ -339,19 +400,19 @@ export function Track() {
 
   const catchupLoading = !catchupDone && candidates.length > 0 && catchupItems === null;
   const catchupActive = !catchupDone && catchupItems !== null && catchupItems.length > 0;
-  const catchupVisible = catchupLoading || catchupActive;
+  const catchupVisible = isToday && (catchupLoading || catchupActive);
 
   const renderCell = (hour: number) => {
     const slot = slotMap.get(hour);
-    const past = hour < currentHour;
-    const future = hour > currentHour;
-    const isNow = hour === currentHour;
+    const past = !isToday || hour < currentHour;
+    const future = isToday && hour > currentHour;
+    const isNow = isToday && hour === currentHour;
     const hasDone = !!slot?.tasks.some(task => task.type === 'done');
     const emptyNormal = slot?.kind === 'normal' && slot.tasks.length === 0 && slot.note.trim() === '';
     const unrecordedPast = past && (!slot || emptyNormal);
     const markedPast = past && (slot?.kind === 'sleep' || slot?.kind === 'untracked') ? slot.kind : null;
     const pastToggleable = unrecordedPast || markedPast !== null;
-    const canAccept = hour === currentHour || (hour > currentHour && (draggingKind === 'task' || draggingKind === 'habit'));
+    const canAccept = isToday && (hour === currentHour || (hour > currentHour && (draggingKind === 'task' || draggingKind === 'habit')));
     const hasContent = !!slot && (slot.kind !== 'normal' || slot.tasks.length > 0 || slot.note.trim() !== '');
     const noteEditing = noteEditorHour === hour;
     const classes = ['track-cell'];
@@ -361,13 +422,14 @@ export function Track() {
     else if (slot) {
       if (slot.kind === 'sleep') classes.push('sleep');
       else if (slot.kind === 'untracked') classes.push('untracked');
-      else if (slot.kind === 'plan') classes.push('plan');
+      else if (slot.kind === 'plan') { classes.push('plan'); if (!future) classes.push('ghost'); }
       else {
         if (hasDone) classes.push('done');
         else {
           const category = categoryOfSlot(slot);
           if (category === 'neg') classes.push('neg');
-          if (category === 'health') classes.push('health');
+          else if (category === 'health') classes.push('health');
+          else if (category === 'study') classes.push('study');
         }
       }
       if (past) classes.push('past-recorded');
@@ -381,15 +443,15 @@ export function Track() {
     return (
       <div
         key={hour}
+        data-hour={hour}
         role={pastToggleable ? 'button' : undefined}
         tabIndex={pastToggleable ? 0 : -1}
         aria-label={`${pad(hour)}:00`}
         className={classes.join(' ')}
         onClick={pastToggleable ? () => {
-          if (openPast) return;
           if (hoverTimer.current !== null) { window.clearTimeout(hoverTimer.current); hoverTimer.current = null; }
           setDetailCard(null);
-          setOpenPastHour(hour);
+          setOpenPastHour(openPast ? null : hour);
         } : undefined}
         onKeyDown={event => {
           if (pastToggleable && (event.key === 'Enter' || event.key === ' ')) {
@@ -438,7 +500,7 @@ export function Track() {
         } : undefined}
       >
         <div className="track-cell-head"><span>{pad(hour)}</span></div>
-        <div className={`track-cell-body ${slot?.kind === 'normal' && !emptyNormal ? 'task-body' : ''}`}>
+        <div className={`track-cell-body ${slot?.kind === 'normal' && !emptyNormal ? 'task-body' : ''} ${slot?.kind === 'sleep' || slot?.kind === 'untracked' || !slot || emptyNormal ? 'center-body' : ''}`}>
           {noteEditing ? (
             <div className="track-note-editor">
               <textarea
@@ -460,7 +522,7 @@ export function Track() {
                 onDoubleClick={event => event.stopPropagation()}
               />
             </div>
-          ) : future ? null : openPast ? (
+          ) : future && slot?.kind !== 'plan' ? null : openPast ? (
             <div className="track-past-split">
               <button
                 className={`track-catchup-choice sleep ${markedPast === 'sleep' ? 'selected' : ''}`}
@@ -485,12 +547,16 @@ export function Track() {
             {slot?.kind === 'sleep' && <Moon className="track-status-icon sleep" aria-hidden="true" />}
             {slot?.kind === 'untracked' && <Clock className="track-status-icon untracked" aria-hidden="true" />}
             {slot?.kind === 'plan' && <div className="track-reveal track-plan-name">{slot.planTaskTitle ?? ''}</div>}
+            {future && slot?.kind === 'plan' && (
+              <button type="button" className="track-plan-remove" aria-label="删除计划" onClick={event => { event.stopPropagation(); void removePlan(hour); }}><X size={11} /></button>
+            )}
             {slot?.kind === 'normal' && <div className="track-reveal">
               {!!slot.tasks.length && <div className="track-task-list">
                 {slot.tasks.slice(0, 3).map((task, index) => (
                   <div className={`track-task-row ${task.type === 'done' ? 'done' : ''}`} key={task.taskId}>
                     <i className={`track-task-bar ${task.type === 'done' ? 'done' : categoryOf(task.title)}`} />
                     <span className="track-task-name">{task.title}{task.type === 'done' && <span className="track-task-check">✓</span>}</span>
+                    {isNow && <button type="button" className="track-task-remove" aria-label={`移除 ${task.title}`} onClick={event => { event.stopPropagation(); void removeSlotTask(hour, task.taskId); }}><X size={11} /></button>}
                     {index === 2 && slot.tasks.length > 3 && <span className="track-task-more">+{slot.tasks.length - 3}</span>}
                   </div>
                 ))}
@@ -576,10 +642,16 @@ export function Track() {
             )}
           </div>
 
+          <div className="track-daybar">
+            <button type="button" className="track-daynav" aria-label="前一天" onClick={() => setDayOffset(value => value + 1)}><ChevronLeft size={15} /></button>
+            <button type="button" className="track-daylabel" title="回到今天" onClick={() => setDayOffset(0)}>{dayOffset === 0 ? '今天' : date.slice(5)}</button>
+            <button type="button" className="track-daynav" aria-label="后一天" disabled={dayOffset === 0} onClick={() => setDayOffset(value => Math.max(0, value - 1))}><ChevronRight size={15} /></button>
+          </div>
+
           <div className="track-main-row">
             <div className="track-today">
               <div className="track-bands">
-                {slotsQuery.error ? <div className="track-load"><button className="button" onClick={() => void slotsQuery.refetch()} aria-label="重试"><RefreshCw size={16} /></button></div> : BANDS.map(band => (
+                {slotsQuery.error ? <div className="track-load"><button className="button" onClick={() => void slotsQuery.refetch()} aria-label="重试" title={slotsQuery.error.message}><RefreshCw size={16} /></button></div> : BANDS.map(band => (
                   <section className="track-band" key={band.key}>
                     <div className="track-band-head"><b>{band.label}</b><span>{pad(band.from)}–{pad(band.to)}</span></div>
                     <div className="track-band-hours">

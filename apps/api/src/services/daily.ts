@@ -52,7 +52,7 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
       if(!execution||execution.deletedAt||execution.recordDate!==planDate)continue;
     }
     if (!occurrence) {
-      const task = await tx.task.create({ data: { ownerId, title: habit.title, recordDate: planDate, habitId: habit.id, habitTargetSnapshot: habit.targetMinutes, completionMode: habit.kind, dailyDocumentId: documentId } });
+      const task = await tx.task.create({ data: { ownerId, title: habit.title, recordDate: planDate, habitId: habit.id, habitTargetSnapshot: habit.targetMinutes, estimatedMinutes: habit.kind === 'duration' ? habit.targetMinutes : null, completionMode: habit.kind, dailyDocumentId: documentId } });
       occurrence = await tx.habitOccurrence.create({ data: { ...key, taskId: task.id } });
       for (const name of habit.tags as string[]) { const tag = await tx.tag.upsert({ where: { ownerId_name: { ownerId, name } }, create: { ownerId, name }, update: {} }); await tx.taskTag.create({ data: { taskId: task.id, tagId: tag.id } }); }
     }

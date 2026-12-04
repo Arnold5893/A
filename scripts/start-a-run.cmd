@@ -10,6 +10,7 @@ setlocal
 set "PROJECT=L:\gitpro\A"
 set "NODE24=C:\Users\hasee\AppData\Roaming\fnm\node-versions\v24.22.3\installation"
 set "LOG=%TEMP%\a-dev.log"
+2>nul (type nul >>"%LOG%") || set "LOG=%TEMP%\a-dev2.log"
 
 set "PATH=%NODE24%;%PATH%"
 
