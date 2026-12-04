@@ -180,8 +180,8 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
         </div>
         <Menu trigger={<IconButton label="日历显示选项" data-no-tooltip=""><MoreHorizontal size={18}/></IconButton>}>
           <div className="menu-label">显示方式</div>
-          <button type="button" className="menu-item" role="menuitemradio" aria-checked={display==='preview'} onClick={()=>changeDisplaySettings({display:'preview'})}>当天浮层</button>
-          <button type="button" className="menu-item" role="menuitemradio" aria-checked={display==='week'} onClick={()=>changeDisplaySettings({display:'week'})}>整周展开</button>
+          <button type="button" className={`menu-item ${display==='preview'?'selected':''}`} role="menuitemradio" aria-checked={display==='preview'} onClick={()=>changeDisplaySettings({display:'preview'})}>当天浮层</button>
+          <button type="button" className={`menu-item ${display==='week'?'selected':''}`} role="menuitemradio" aria-checked={display==='week'} onClick={()=>changeDisplaySettings({display:'week'})}>整周展开</button>
           <label className="switch-row"><input type="checkbox" checked={showTimes} onChange={event=>changeDisplaySettings({showTimes:event.target.checked})}/><span>显示具体时间</span></label>
         </Menu>
       </div>

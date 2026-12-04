@@ -59,9 +59,9 @@ export async function recordTask(tx: Tx, viewerId: string, taskId: string) {
   const member = await tx.task.findFirst({ where: { AND: [{ id: taskId }, await scopeWhere(tx, task.ownerId, 'records')] }, include: taskInclude });
   if (!member) fail('FORBIDDEN', '事项未纳入总记录', 403); return member;
 }
-export async function queryTasks(ownerId: string, target: 'calendar' | 'records' | 'management', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
+export async function queryTasks(ownerId: string, target: 'calendar' | 'records', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
   await canReadRecords(db, viewerId, ownerId);
-  const where: Prisma.TaskWhereInput = { AND: [target==='management'?{ownerId,deletedAt:null}:await scopeWhere(db, ownerId, target),
+  const where: Prisma.TaskWhereInput = { AND: [await scopeWhere(db, ownerId, target),
     ...(query.start || query.end ? [{ OR: [{ recordDate: null }, { recordDate: { gte: query.start, lte: query.end } }] }] : []),
     ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[{completed:query.completion==='completed'}]:[])] };
   const preference=target==='records'&&!query.sort?await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId:viewerId,contextKey:viewerId===ownerId?'records':`shared-${ownerId}`}}}):null;const manual=(preference?.settings as {rowOrder?:string[]}|undefined)?.rowOrder??[];

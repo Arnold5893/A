@@ -47,7 +47,7 @@ export async function registerRoutes(app: FastifyInstance) {
     return envelope ? { data } : data;
   } });
   route('GET', '/bootstrap', async ({ownerId}) => {
-    const settings = await initialize(ownerId); const compatibilityReport=await repairPlanCompatibility(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
+    const settings = await initialize(ownerId); await repairPlanCompatibility(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
     const [nodes, habits, fields, grants] = await Promise.all([
       db.node.findMany({ where: { ownerId }, include: { folder: true }, orderBy: { position: 'asc' } }),
       db.habitDefinition.findMany({ where: { ownerId, deletedAt: null }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] }),
@@ -57,7 +57,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const maintenance=await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:'habit-maintenance'}}});const hiddenId=(maintenance?.settings as {documentId?:string}|undefined)?.documentId;
     const planDates=new Map((await db.dailyPlanIndex.findMany({where:{ownerId},select:{documentId:true,recordDate:true}})).map(index=>[index.documentId,index.recordDate]));
     const connections=new Map((await readConnectionTree(ownerId)).map(node=>[node.id,node.connections]));
-    return { user, settings, compatibilityReport, nodes:nodes.filter(n=>n.id!==hiddenId).map(node=>({...node,planDate:planDates.get(node.id)??null,connections:connections.get(node.id)})), habits, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
+    return { user, settings, nodes:nodes.filter(n=>n.id!==hiddenId).map(node=>({...node,planDate:planDates.get(node.id)??null,connections:connections.get(node.id)})), habits, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
   });
   route('GET','/tree', async ({ownerId,query}) => { const active = await activeNodeIds(db,ownerId); return db.node.findMany({ where: { ownerId, parentId: query.parentId ?? null, id: { in: [...active] } }, include: { folder: true }, orderBy: { position: 'asc' }, take: 200 }); });
   route('POST','/nodes', ({ownerId,body}) => createNode(ownerId,z.object({kind:z.enum(['folder','document']),parentId:uuid.nullable().optional(),title:z.string().max(500).optional()}).strict().parse(body)));
@@ -118,7 +118,6 @@ export async function registerRoutes(app: FastifyInstance) {
   route('DELETE','/tasks/:id/time-entries/:entryId',({ownerId,params})=>changeTime(ownerId,params.id,{},params.entryId,true));
   route('PUT','/tasks/:id/manual-duration',({ownerId,params,body})=>manualDuration(ownerId,params.id,z.object({value:z.string().max(200)}).parse(body).value));
   route('GET','/calendar',({ownerId,query})=>queryTasks(ownerId,'calendar',listQuery.parse(query)),false);
-  route('GET','/tasks/manage',({ownerId,query})=>queryTasks(ownerId,'management',listQuery.parse(query)),false);
   route('GET','/records',({ownerId,query})=>queryTasks(ownerId,'records',listQuery.parse(query)),false);
   route('GET','/tags',({ownerId})=>db.tag.findMany({where:{ownerId},orderBy:{name:'asc'}}));
   route('POST','/tags',({ownerId,body})=>{const {name}=z.object({name:z.string().min(1).max(100)}).parse(body);return db.tag.upsert({where:{ownerId_name:{ownerId,name}},create:{ownerId,name},update:{}});});
