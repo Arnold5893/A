@@ -113,9 +113,6 @@ export function ShortcutsSettings() {
           </section>
         ))}
       </div>
-      <p className="shortcut-foot">
-        在输入框和编辑器里，只有带 {isMac ? '⌘' : 'Ctrl'} 的组合会被拦截；方向键、退格、回车永远交给输入框。
-      </p>
     </div>
   );
 }

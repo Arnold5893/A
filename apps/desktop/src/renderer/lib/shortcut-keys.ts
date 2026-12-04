@@ -80,8 +80,7 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
     items: [
       {
         keys: 'Mod+1',
-        alts: ['Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'],
-        label: '按顺序切换侧栏入口（Today / 日历 / 总记录 …）',
+        label: '切换 Ctrl + 数字',
       },
 
     ],

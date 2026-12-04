@@ -294,3 +294,28 @@ model DocumentMutation {
   createdAt DateTime @default(now())
   @@id([documentId, clientMutationId])
 }
+model TimeSlot {
+  id String @id @default(uuid())
+  ownerId String
+  // 与 Task.recordDate / DailyPlanIndex.recordDate 一致，使用 YYYY-MM-DD 文本，
+  // 避免 DATE 经过驱动/时区转换后错位一天。
+  date String
+  hour Int
+  kind String @default("normal")
+  note String @default("")
+  planTaskId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tasks TimeSlotTask[]
+  @@unique([ownerId, date, hour])
+  @@index([ownerId, date])
+}
+model TimeSlotTask {
+  id String @id @default(uuid())
+  slotId String
+  slot TimeSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  taskId String
+  type String @default("work")
+  @@unique([slotId, taskId])
+  @@index([taskId])
+}

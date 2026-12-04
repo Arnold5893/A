@@ -15,6 +15,14 @@ export interface TaskDTO {
   reflection: string | null; tags: { id: string; name: string }[]; habitId: string | null; linkedDocumentLabel: string | null;
   linkedDocumentId?: string | null; customValues: Record<string, Json>; version: number; directCalendar?: boolean; directRecords?: boolean; entries?: TimeEntryDTO[];
 }
+export type TimeSlotKind = 'normal' | 'sleep' | 'untracked' | 'plan';
+export type TimeSlotTaskType = 'work' | 'done';
+export interface TimeSlotTaskDTO { taskId: string; type: TimeSlotTaskType; title: string }
+export interface TimeSlotDTO {
+  id: string; date: string; hour: number; kind: TimeSlotKind; note: string;
+  planTaskId: string | null; planTaskTitle: string | null; tasks: TimeSlotTaskDTO[];
+}
+export interface WeekSlotsDTO { start: string; end: string; slots: TimeSlotDTO[] }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
 export interface TodayDTO { documentId:string|null;reason:'deleted'|'missing'|null;restoreNodeIds:string[] }
 export interface DocumentDTO { nodeId: string; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
@@ -64,6 +72,7 @@ export const operations = {
   tags: ['GET', '/tags'], createTag: ['POST', '/tags'], updateTag: ['PATCH', '/tags/:id'],
   shares: ['GET', '/shares'], share: ['POST', '/shares'], revokeShare: ['DELETE', '/shares/:id'], sharedFields: ['GET', '/shared/:ownerId/fields'], sharedRecords: ['GET', '/shared/:ownerId/records'], sharedTask: ['GET', '/shared/:ownerId/tasks/:id'],
   comments: ['GET', '/record-tasks/:id/comments'], comment: ['POST', '/record-tasks/:id/comments'], editComment: ['PATCH', '/comments/:id'], deleteComment: ['DELETE', '/comments/:id'], analytics: ['GET', '/analytics'], settings: ['PATCH', '/settings'],
+  listTimeSlots: ['GET', '/time-slots'], listWeekSlots: ['GET', '/time-slots/week'], upsertTimeSlot: ['PUT', '/time-slots'], bulkTimeSlots: ['POST', '/time-slots/bulk'], deleteTimeSlot: ['DELETE', '/time-slots/:id'],
   importDocument: ['POST', '/imports/documents'], importReceipt: ['GET', '/imports/receipts/:id'], export: ['GET', '/export']
 } as const;
 export type Operation = keyof typeof operations;

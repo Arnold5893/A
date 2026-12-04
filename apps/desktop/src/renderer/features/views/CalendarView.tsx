@@ -29,7 +29,6 @@ import { allTasks, api, invalidate, patchTask, useAction, useApp } from '../../l
 import { ContextCard, type CardPoint } from '../../components/ContextCard';
 import { IconButton, LoadState, Menu, Modal } from '../../components/ui';
 import { useShortcuts } from '../../lib/shortcuts';
-import { displayCombo } from '../../lib/shortcut-keys';
 
 
 const plugins = [theme, dayGrid, timeGrid, interaction];
@@ -155,9 +154,9 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
       <div className="calendar-toolbar">
         <h2>{mode==='dayGridMonth'?format(new Date(`${focusDate}T12:00:00`),'yyyy年M月'):title}</h2>
         <div className="calendar-nav">
-          <IconButton label={`上一时段 (${displayCombo('[')})`} data-no-tooltip="" onClick={() => navigatePeriod(-1)}><ChevronLeft size={18}/></IconButton>
+          <IconButton label={`上一时段`} data-no-tooltip="" onClick={() => navigatePeriod(-1)}><ChevronLeft size={18}/></IconButton>
           <button type="button" className="calendar-today" aria-label="回到今天" data-no-tooltip="" onClick={goToday}>今天</button>
-          <IconButton label={`下一时段 (${displayCombo(']')})`} data-no-tooltip="" onClick={() => navigatePeriod(1)}><ChevronRight size={18}/></IconButton>
+          <IconButton label={`下一时段`} data-no-tooltip="" onClick={() => navigatePeriod(1)}><ChevronRight size={18}/></IconButton>
 
         </div>
         <span className="spacer" />
