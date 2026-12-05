@@ -73,7 +73,7 @@ test('整周展开切换、滚动、Esc、模式持久化与拖拽改期',async(
   const expanded=page.locator('.month-week.is-expanded');await expect(expanded).toHaveCount(1);await expect(cell.locator('.month-task')).toHaveCount(18);await page.screenshot({path:'test-results/calendar-week-mode.png'});
   const heights=await expanded.locator('.month-day').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().height));expect(new Set(heights).size).toBe(1);expect(heights[0]).toBeGreaterThanOrEqual(270);
   expect(await cell.locator('.month-items').evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
-  await cell.locator('.month-task-title').first().hover();await page.waitForTimeout(420);await expect(page.locator('.calendar-day-preview')).toHaveCount(0);await expect(page.getByRole('tooltip')).toBeVisible();
+  await cell.locator('.month-task-title').first().hover();await page.waitForTimeout(420);await expect(page.locator('.calendar-day-preview')).toHaveCount(0);await expect(page.getByRole('tooltip')).toHaveCount(0);
   const otherDate=await page.locator('.month-week:not(.is-expanded)').last().locator('.month-day').first().getAttribute('data-calendar-date');const other=page.locator(`.month-day[data-calendar-date="${otherDate}"]`);await other.locator('.month-date').click();await expect(expanded).toHaveCount(1);await expect(other).toHaveAttribute('aria-selected','true');
   await other.locator('.month-date').click();await expect(expanded).toHaveCount(0);await cell.locator('.month-date').click();await page.keyboard.press('Escape');await expect(expanded).toHaveCount(0);
   await cell.locator('.month-date').click();const before=await expanded.getAttribute('style');

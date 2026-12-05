@@ -40,6 +40,7 @@ function registerIPC(){
       case'imports.retry':{const value=z.object({id:uuid,encoding:z.enum(['utf-8','utf-16le','utf-16be','gb18030']).optional()}).parse(input);return imports.retry(value.id,value.encoding);}
       case'imports.cancel':return imports.cancel();
       case'exportFile':{const value=z.object({format:z.enum(['json','md','csv']),documentId:uuid.optional()}).parse(input);return exportFile(value.format,value.documentId);}
+      case'editClipboard':{const action=z.enum(['copy','cut','paste','pastePlain']).parse(input);window.webContents[action==='pastePlain'?'pasteAndMatchStyle':action]();return;}
       case'find':{
         const value=z.object({text:z.string().max(200),forward:z.boolean().default(true),findNext:z.boolean().default(false)}).parse(input);
         const wc=window!.webContents;

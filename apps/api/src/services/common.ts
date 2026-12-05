@@ -25,7 +25,7 @@ export const emptyContent = (): EditorNode => ({ type: 'doc', content: [{ type: 
 export function walk(node: EditorNode, fn: (n: EditorNode, group?: EditorNode) => void, group?: EditorNode) {
   const g = node.type === 'recordGroup' ? node : group; fn(node, g); node.content?.forEach(n => walk(n, fn, g));
 }
-const allowed = new Set(['doc','paragraph','text','heading','bulletList','orderedList','listItem','taskList','taskItem','blockquote','codeBlock','horizontalRule','hardBreak','image','table','tableRow','tableCell','tableHeader','recordGroup','taskReference','columns','column','calendarView','recordView','childDocument','documentCollection','habitDefinitionReference']);
+const allowed = new Set(['doc','paragraph','text','heading','bulletList','orderedList','listItem','taskList','taskItem','blockquote','codeBlock','horizontalRule','hardBreak','callout','image','table','tableRow','tableCell','tableHeader','recordGroup','taskReference','columns','column','calendarView','recordView','childDocument','documentCollection','habitDefinitionReference']);
 export function validateContent(value: unknown, imported = false): EditorNode {
   if (Buffer.byteLength(JSON.stringify(value)) > 12 * 1024 * 1024) fail('TOO_LARGE', '文档内容超过限制', 413);
   let count = 0;
@@ -35,16 +35,20 @@ export function validateContent(value: unknown, imported = false): EditorNode {
     if (!allowed.has(n.type) || (imported && ['recordGroup','taskReference','calendarView','recordView','childDocument','documentCollection','habitDefinitionReference'].includes(n.type))) fail('BAD_NODE', '不允许的内容节点');
     if (n.text !== undefined && typeof n.text !== 'string') fail('BAD_CONTENT', '文字不合法');
     const attrs = { ...n.attrs };
+    if(n.type==='callout'){
+      for(const key of Object.keys(attrs))delete attrs[key];
+      attrs.icon=typeof n.attrs?.icon==='string'?n.attrs.icon.replace(/[\r\n]/g,'').slice(0,32)||'💡':'💡';
+    }
     if (n.type === 'image') {
       if (!isImageSource(attrs.src) || n.content?.length || n.text !== undefined) fail('BAD_IMAGE', '图片格式或大小不合法');
       if (attrs.width != null && !isImageWidth(attrs.width)) fail('BAD_IMAGE', '图片宽度不合法');
       return { type: 'image', attrs: { src: attrs.src, alt: typeof attrs.alt === 'string' ? attrs.alt.slice(0, 1000) : '', title: typeof attrs.title === 'string' ? attrs.title.slice(0, 1000) : null, ...(isImageWidth(attrs.width) ? {width:attrs.width} : {}) } };
     }
-    if (n.type === 'heading' && ![1,2,3,4].includes(Number(attrs.level))) attrs.level = 2;
+    if (n.type === 'heading' && ![1,2,3,4,5,6].includes(Number(attrs.level))) attrs.level = 2;
     if (n.type === 'column' && ![4,6,12].includes(Number(attrs.width))) fail('BAD_COLUMNS', '分栏宽度不合法');
     const content = n.content?.map(c => check(c, depth + 1));
     if (n.type === 'columns' && content?.reduce((sum, c) => sum + Number(c.attrs?.width ?? 12), 0) !== 12) fail('BAD_COLUMNS', '分栏宽度之和应为 12');
-    const marks = n.marks?.filter(m => ['bold','italic','code','strike','link','underline'].includes(m.type)).map(m => m.type === 'link' ? { type: 'link', attrs: { href: /^(https?:|mailto:)/i.test(String(m.attrs?.href)) ? String(m.attrs?.href) : '' } } : { type: m.type });
+    const marks = n.marks?.filter(m => ['bold','italic','code','strike','link','underline','highlight'].includes(m.type)).map(m => m.type === 'link' ? { type: 'link', attrs: { href: /^(https?:|mailto:)/i.test(String(m.attrs?.href)) ? String(m.attrs?.href) : '' } } : { type: m.type });
     return { type: n.type, ...(n.text !== undefined ? { text: n.text } : {}), ...(Object.keys(attrs).length ? { attrs } : {}), ...(marks?.length ? { marks } : {}), ...(content ? { content } : {}) };
   }
   const result = check(value, 0); if (result.type !== 'doc') fail('BAD_CONTENT', '根节点必须为文档'); return result;

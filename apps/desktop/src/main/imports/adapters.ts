@@ -21,7 +21,12 @@ export function decodeText(buffer: Buffer, encoding?: string) {
 }
 export function convertMarkdown(value: string) {
   const ast = unified().use(remarkParse).use(remarkGfm).parse(value) as Ast; const warnings: string[] = [];
-  const children = (n: Ast) => (n.children ?? []).flatMap(convert);
+  const withHighlight=(node:EditorNode):EditorNode=>node.type==='text'?{...node,marks:[...(node.marks??[]).filter(mark=>mark.type!=='highlight'),{type:'highlight'}]}:{...node,...(node.content?{content:node.content.map(withHighlight)}:{})};
+  const children = (n: Ast):EditorNode[] => {
+    let highlighted=false;const result:EditorNode[]=[];
+    for(const child of n.children??[]){if(child.type==='html'&&/^\s*<mark>\s*$/.test(child.value??'')){highlighted=true;continue;}if(child.type==='html'&&/^\s*<\/mark>\s*$/.test(child.value??'')){highlighted=false;continue;}const converted=convert(child);result.push(...(highlighted?converted.map(withHighlight):converted));}
+    return result;
+  };
   const mark = (n: Ast, type: string, attrs?: Record<string,string>) => children(n).map(c=>({...c, marks:[...(c.marks??[]),{type,...(attrs?{attrs}:{})}]}));
   function convert(n: Ast): EditorNode[] {
     switch(n.type) {
@@ -33,12 +38,17 @@ export function convertMarkdown(value: string) {
         for (const child of children(n)) { if (child.type === 'image') { flush(); result.push(child); } else inline.push(child); }
         flush(); return result.length ? result : [paragraph('')];
       }
-      case 'heading': return [{type:'heading',attrs:{level:Math.min(n.depth??1,4)},content:children(n)}];
+      case 'heading': return [{type:'heading',attrs:{level:Math.min(n.depth??1,6)},content:children(n)}];
       case 'strong': return mark(n,'bold'); case 'emphasis': return mark(n,'italic'); case 'delete': return mark(n,'strike');
       case 'inlineCode': return [{...text(n.value??''),marks:[{type:'code'}]}];
       case 'code': return [{type:'codeBlock',attrs:{language:n.lang??null},content:n.value?[text(n.value)]:[]}];
       case 'break': return [{type:'hardBreak'}]; case 'thematicBreak': return [{type:'horizontalRule'}];
-      case 'blockquote': return [{type:'blockquote',content:children(n)}];
+      case 'blockquote': {
+        const first=n.children?.[0],head=first?.type==='paragraph'?first.children?.[0]:undefined;
+        const match=head?.type==='text'?/^\[!callout\](?: ([^\n]*))?(?:\n|$)/.exec(head.value??''):null;
+        if(match){const remainder=head!.value!.slice(match[0].length);const inline=[...(remainder?[{...head!,value:remainder}]:[]),...(first?.children?.slice(1)??[])];const content=children({...n,children:[...(inline.length?[{...first!,children:inline}]:[]),...(n.children?.slice(1)??[])]});return [{type:'callout',attrs:{icon:match[1]?.slice(0,32)||'💡'},content:content.length?content:[paragraph('')]}];}
+        return [{type:'blockquote',content:children(n)}];
+      }
       case 'list': {
         const result: EditorNode[]=[]; let run: EditorNode | null=null;
         for(const item of n.children??[]) { const type=item.checked!=null?'taskList':n.ordered?'orderedList':'bulletList'; if((run as EditorNode | null)?.type!==type){run={type,attrs:type==='orderedList'?{start:n.start??1}:undefined,content:[]};result.push(run);}run!.content!.push({type:type==='taskList'?'taskItem':'listItem',...(type==='taskList'?{attrs:{checked:item.checked??false}}:{}),content:children(item)}); } return result;
@@ -86,7 +96,7 @@ export async function convertDocx(buffer: Buffer) {
   }
   function block(el: Element): EditorNode[] {
     const tag=el.tagName.toLowerCase();
-    if(/^h[1-6]$/.test(tag))return[{type:'heading',attrs:{level:Math.min(Number(tag[1]),4)},content:inline(el)}];
+    if(/^h[1-6]$/.test(tag))return[{type:'heading',attrs:{level:Math.min(Number(tag[1]),6)},content:inline(el)}];
     if(tag==='ul'||tag==='ol')return[{type:tag==='ul'?'bulletList':'orderedList',content:Array.from(el.children).map(li=>({type:'listItem',content:[{type:'paragraph',content:inline(li)}]}))}];
     if(tag==='table')return[{type:'table',content:Array.from(el.querySelectorAll('tr')).map(tr=>({type:'tableRow',content:Array.from(tr.children).map(td=>({type:td.tagName.toLowerCase()==='th'?'tableHeader':'tableCell',content:[{type:'paragraph',content:inline(td)}]}))}))}];
     if(tag==='blockquote')return[{type:'blockquote',content:Array.from(el.children).flatMap(block)}];

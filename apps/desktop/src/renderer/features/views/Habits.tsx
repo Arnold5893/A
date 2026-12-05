@@ -7,7 +7,7 @@ import * as Popover from '@radix-ui/react-popover';
 import type { HabitDTO } from '../../../../../../packages/contracts/index.js';
 import { today } from '../../../../../../packages/date/index.js';
 import { api, invalidate, useAction, useApp } from '../../lib/api';
-import { IconButton } from '../../components/ui';
+import { IconButton, Modal } from '../../components/ui';
 import { LiveInput } from '../../components/LiveInput';
 import '../../habits-card.css';
 
@@ -33,18 +33,16 @@ function TargetMinutes({habit,save}:{habit:HabitDTO;save:(minutes:number)=>Promi
  </div>;
 }
 
-function DeleteConfirmation({habit,confirm,cancel}:{habit:HabitDTO;confirm:(purge:boolean)=>Promise<void>;cancel:()=>void}) {
- const [purge,setPurge]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
- return <div className="hcm-delete" role="group" aria-label={'删除习惯确认 '+habit.title}>
-  <p>删除「{habit.title}」？默认保留已有打卡和用时记录。</p>
-  <label><input type="checkbox" checked={purge} disabled={busy} onChange={event=>setPurge(event.target.checked)}/>同时删除该习惯的历史记录</label>
-  {purge&&<p className="hcm-error">该习惯的历史事项和分段用时将从日历、总记录中移除。</p>}
+function DeleteConfirmation({habit,confirm,cancel}:{habit:HabitDTO;confirm:()=>Promise<void>;cancel:()=>void}) {
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ return <Modal open onOpenChange={open=>{if(!open&&!busy)cancel();}} title={'删除「'+habit.title+'」？'} hideClose className="habit-delete-modal">
+  <p className="habit-delete-description">停止之后的重复安排。已有打卡和用时记录会保留。</p>
   {error&&<p className="hcm-error" role="alert">{error}</p>}
-  <div className="hcm-delete-actions"><button type="button" disabled={busy} onClick={cancel}>取消</button><button type="button" className="danger" disabled={busy} onClick={async()=>{setBusy(true);try{await confirm(purge);}catch(error){setError((error as Error).message);}finally{setBusy(false);}}}>{busy?'删除中…':'删除'}</button></div>
- </div>;
+  <div className="hcm-delete-actions"><button type="button" disabled={busy} onClick={cancel}>取消</button><button type="button" className="habit-delete-confirm" disabled={busy} onClick={async()=>{setBusy(true);try{await confirm();}catch(error){setError((error as Error).message);}finally{setBusy(false);}}}>{busy?'删除中…':'删除'}</button></div>
+ </Modal>;
 }
 
-function HabitCardRow({habit,expanded,deleting,onExpand,onDelete,onCancelDelete,update,remove}:{habit:HabitDTO;expanded:boolean;deleting:boolean;onExpand:()=>void;onDelete:()=>void;onCancelDelete:()=>void;update:(id:string,patch:Record<string,unknown>)=>Promise<void>;remove:(id:string,purge:boolean)=>Promise<void>}) {
+function HabitCardRow({habit,expanded,deleting,onExpand,onDelete,onCancelDelete,update,remove}:{habit:HabitDTO;expanded:boolean;deleting:boolean;onExpand:()=>void;onDelete:()=>void;onCancelDelete:()=>void;update:(id:string,patch:Record<string,unknown>)=>Promise<void>;remove:(id:string)=>Promise<void>}) {
  const {notify}=useApp(),{run,pending}=useAction();
  const [tag,setTag]=useState('');
  const editorRef=useRef<HTMLElement>(null);
@@ -58,15 +56,15 @@ function HabitCardRow({habit,expanded,deleting,onExpand,onDelete,onCancelDelete,
   <div className="hcm-row">
    <button type="button" className="hcm-grip" aria-label={'拖动排序 '+habit.title} {...attributes} {...listeners}><GripVertical size={13}/></button>
    <button type="button" role="checkbox" aria-checked={habit.enabled} aria-label={'启用 '+habit.title} className={`hcm-check ${habit.enabled?'is-checked':''}`} disabled={pending} onClick={toggle}>{habit.enabled&&<Check size={16}/>}</button>
-   <button type="button" className="hcm-name" aria-expanded={expanded} title={habit.title} onClick={onExpand}>{habit.title}</button>
-   <span className="hcm-meta" title={habit.enabled?(habit.kind==='duration'?`每日目标 ${habit.targetMinutes??30} 分钟 · ${summary}`:summary):'已停用'}>{habit.enabled?(habit.kind==='duration'?`${habit.targetMinutes??30} 分钟 · ${summary}`:summary):'已停用'}</span>
+   <button type="button" className="hcm-name" aria-expanded={expanded} onClick={onExpand}>{habit.title}</button>
+   <span className="hcm-meta">{habit.enabled?(habit.kind==='duration'?`${habit.targetMinutes??30} 分钟 · ${summary}`:summary):'已停用'}</span>
    <Popover.Root><Popover.Trigger asChild><IconButton className="hcm-more" label={'更多操作 '+habit.title}><MoreHorizontal size={18}/></IconButton></Popover.Trigger><Popover.Portal><Popover.Content className="popover menu hcm-menu" sideOffset={6} align="end" onCloseAutoFocus={event=>{if(focusName.current){event.preventDefault();focusName.current=false;requestAnimationFrame(()=>editorRef.current?.querySelector<HTMLInputElement>('.hcm-title-input')?.focus({preventScroll:true}));}}}>
     <Popover.Close asChild><button type="button" className="menu-item" onClick={edit}><Pencil size={14}/>编辑习惯</button></Popover.Close>
     <Popover.Close asChild><button type="button" className="menu-item" disabled={pending} onClick={toggle}><Power size={14}/>{habit.enabled?'停用习惯':'启用习惯'}</button></Popover.Close>
     <div className="separator"/><Popover.Close asChild><button type="button" className="menu-item danger" onClick={onDelete}><Trash2 size={14}/>删除习惯</button></Popover.Close>
    </Popover.Content></Popover.Portal></Popover.Root>
   </div>
-  {deleting?<DeleteConfirmation habit={habit} confirm={purge=>remove(habit.id,purge)} cancel={onCancelDelete}/>:expanded&&<section ref={editorRef} className="hcm-editor" aria-label={'编辑习惯 '+habit.title}>
+  {deleting?<DeleteConfirmation habit={habit} confirm={()=>remove(habit.id)} cancel={onCancelDelete}/>:expanded&&<section ref={editorRef} className="hcm-editor" aria-label={'编辑习惯 '+habit.title}>
    <LiveInput className="hcm-title-input" aria-label="习惯名称" maxLength={500} value={habit.title} onSave={title=>{if(!title.trim())return Promise.reject(new Error('习惯名称不能为空'));return update(habit.id,{title:title.trim()});}} onError={error=>notify(error.message)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.blur();}}}/>
    <div className="hcm-field"><div className="hcm-label">完成方式</div><div className="hcm-segment" role="group" aria-label="完成方式">{(['check','duration']as const).map(kind=><button type="button" key={kind} aria-pressed={habit.kind===kind} disabled={pending} className={habit.kind===kind?'selected':''} onClick={()=>void run(()=>update(habit.id,{kind,...(kind==='duration'&&!habit.targetMinutes?{targetMinutes:30}:{})}))}>{kind==='check'?'完成打卡':'累计时长'}</button>)}</div></div>
    {habit.kind==='duration'&&<TargetMinutes habit={habit} save={targetMinutes=>update(habit.id,{targetMinutes})}/>}
@@ -84,7 +82,7 @@ export function HabitsView(){
  const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}));
  const habits=order?[...bootstrap.habits].sort((a,b)=>{const x=order.indexOf(a.id),y=order.indexOf(b.id);return(x<0?1e9:x)-(y<0?1e9:y);}):bootstrap.habits;
  const update=async(id:string,patch:Record<string,unknown>)=>{setSaving(count=>count+1);try{await api('updateHabit',{id,...patch});await refresh();invalidate();}finally{setSaving(count=>count-1);}};
- const remove=async(id:string,purge:boolean)=>{await update(id,{deleted:true,purge});setDeleting(null);if(active===id)setActive(null);notify(purge?'习惯及其历史记录已删除':'习惯已删除，历史记录保留');};
+ const remove=async(id:string)=>{await update(id,{deleted:true});setDeleting(null);if(active===id)setActive(null);notify('习惯已删除，历史记录保留');};
  const openCreate=()=>{setAdding(true);setName('');setActive(null);setDeleting(null);};
  const create=async()=>{if(!name.trim())return;const habit=await api<HabitDTO>('createHabit',{title:name.trim(),kind:'check',enabled:true,targetMinutes:null,activeFrom:today(bootstrap.user.timezone),daysOfWeek:[0,1,2,3,4,5,6],tags:[]});await refresh();invalidate();setAdding(false);setName('');setActive(habit.id);notify('习惯已创建');};
  const reorder=async(event:DragEndEvent)=>{if(!event.over||event.active.id===event.over.id)return;const ids=habits.map(h=>h.id),next=arrayMove(ids,ids.indexOf(String(event.active.id)),ids.indexOf(String(event.over.id)));setOrder(next);try{await api('reorderHabits',{order:next});await refresh();}catch(error){setOrder(null);notify((error as Error).message);}};

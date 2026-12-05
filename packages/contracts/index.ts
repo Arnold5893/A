@@ -47,6 +47,7 @@ export interface Bridge {
   exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
   find(input: { text: string; forward?: boolean; findNext?: boolean }): Promise<{ matches: number; active: number }>;
   findStop(): Promise<void>;
+  editClipboard(action:'copy'|'cut'|'paste'|'pastePlain'):Promise<void>;
 }
 export const operations = {
   restoreTask:['POST','/tasks/:id/restore'], undoTaskMutation:['POST','/task-mutations/:id/undo'],

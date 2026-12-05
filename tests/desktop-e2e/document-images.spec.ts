@@ -41,7 +41,7 @@ test('每日计划与普通文档均支持图片，粘贴拖入、撤销、保�
     await page.keyboard.press('Control+n'); await expect(page.getByLabel('文档标题')).toHaveValue('未命名');
     await page.getByLabel('文档标题').fill('图片保存验收'); await page.getByLabel('文档标题').press('Enter');
     await page.getByLabel('文档正文').click({button:'right'});
-    const chooser = page.waitForEvent('filechooser'); await page.getByRole('button',{name:'图片',exact:true}).click();
+    await page.getByRole('menuitem',{name:'插入',exact:true}).hover();const chooser = page.waitForEvent('filechooser'); await page.getByRole('menuitem',{name:'图片',exact:true}).click();
     await (await chooser).setFiles({name:'正文图片.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
     await expect(images).toHaveCount(1);
     await resize();
