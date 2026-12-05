@@ -15,7 +15,10 @@ async function fixture(){
  const seed=await page.evaluate(async()=>{
   type Task=import('../../packages/contracts/index.js').TaskDTO;
   const api=async<T,>(operation:import('../../packages/contracts/index.js').Operation,input:Record<string,unknown>={})=>(await window.aDesktop!.request<{data:T}>(operation,input)).data;
-  const date='2026-12-03',doc=await api<{documentId:string}>('ensureDaily',{date});
+  const date='2026-12-03';
+  // The renderer clock is pinned; pin habit eligibility too instead of using the API server date.
+  for(const habit of await api<{id:string}[]>('habits'))await api('updateHabit',{id:habit.id,activeFrom:date});
+  const doc=await api<{documentId:string}>('ensureDaily',{date});
   const tasks:Task[]=[];
   for(let i=0;i<15;i++){
    let task=await api<Task>('createTask',{title:`月历事项 ${String(i).padStart(2,'0')}`,recordDate:date,directCalendar:true,directRecords:true});
@@ -28,7 +31,7 @@ async function fixture(){
  return{app,page,...seed};
 }
 async function choose(page:Page,mode:'preview'|'week'){
- await page.getByLabel('日历显示选项',{exact:true}).click();await page.getByRole('menuitemradio',{name:mode==='preview'?'当天浮层':'整周展开',exact:true}).click();await page.keyboard.press('Escape');
+ await page.getByLabel('日历显示选项',{exact:true}).click();await page.getByRole('menuitemradio',{name:mode==='preview'?'当天浮层':'整周展开',exact:true}).click();const selected=page.getByRole('menuitemradio',{name:mode==='preview'?'当天浮层':'整周展开',exact:true});await expect(selected).toHaveClass(/selected/);await expect(selected).toHaveAttribute('aria-checked','true');const other=page.getByRole('menuitemradio',{name:mode==='preview'?'整周展开':'当天浮层',exact:true});await expect(other).not.toHaveClass(/selected/);expect(await selected.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(await other.evaluate(el=>getComputedStyle(el).backgroundColor));await page.keyboard.press('Escape');
  await expect(page.locator('.compact-month')).toHaveAttribute('data-month-display',mode);
 }
 
@@ -70,7 +73,7 @@ test('整周展开切换、滚动、Esc、模式持久化与拖拽改期',async(
   const expanded=page.locator('.month-week.is-expanded');await expect(expanded).toHaveCount(1);await expect(cell.locator('.month-task')).toHaveCount(18);await page.screenshot({path:'test-results/calendar-week-mode.png'});
   const heights=await expanded.locator('.month-day').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().height));expect(new Set(heights).size).toBe(1);expect(heights[0]).toBeGreaterThanOrEqual(270);
   expect(await cell.locator('.month-items').evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
-  await cell.locator('.month-task-title').first().hover();await page.waitForTimeout(420);await expect(page.locator('.calendar-day-preview')).toHaveCount(0);await expect(page.getByRole('tooltip')).toBeVisible();
+  await cell.locator('.month-task-title').first().hover();await page.waitForTimeout(420);await expect(page.locator('.calendar-day-preview')).toHaveCount(0);await expect(page.getByRole('tooltip')).toHaveCount(0);
   const otherDate=await page.locator('.month-week:not(.is-expanded)').last().locator('.month-day').first().getAttribute('data-calendar-date');const other=page.locator(`.month-day[data-calendar-date="${otherDate}"]`);await other.locator('.month-date').click();await expect(expanded).toHaveCount(1);await expect(other).toHaveAttribute('aria-selected','true');
   await other.locator('.month-date').click();await expect(expanded).toHaveCount(0);await cell.locator('.month-date').click();await page.keyboard.press('Escape');await expect(expanded).toHaveCount(0);
   await cell.locator('.month-date').click();const before=await expanded.getAttribute('style');
@@ -114,13 +117,15 @@ test('事项使用加大字号，具体时间开关适用于两种模式并持�
 });
 
 
-test('移除底部未安排日期，日历单独连接的无日期事项仍可管理',async()=>{
+test('移除底部未安排日期与全部事项管理，保留无日期事项数据',async()=>{
  const {app,page}=await fixture();
  try{
   const id=await page.evaluate(async()=>{const task=(await window.aDesktop!.request<{data:{id:string}}>('createTask',{title:'无日期事项保留',directCalendar:true})).data;return task.id;});
   await expect(page.locator('.calendar-view .unscheduled')).toHaveCount(0);await expect(page.getByText('未安排日期',{exact:true})).toHaveCount(0);
-  await page.getByRole('button',{name:'总记录',exact:true}).first().click();await page.getByRole('button',{name:'管理全部事项',exact:true}).click();
-  await expect(page.locator(`.title-cell[data-task-id="${id}"]`).getByLabel('计划 / 事项')).toHaveValue('无日期事项保留');
+  await page.getByRole('button',{name:'总记录',exact:true}).first().click();
+  await expect(page.getByRole('table')).toBeVisible();await expect(page.getByRole('button',{name:'管理全部事项',exact:true})).toHaveCount(0);
+  await expect(page.getByText(/历史数据待核对/)).toHaveCount(0);
+  const retained=await page.evaluate(async id=>(await window.aDesktop!.request<{data:{title:string}}>('task',{id})).data,id);expect(retained.title).toBe('无日期事项保留');
  }finally{await app.close();}
 });
 

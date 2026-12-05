@@ -8,7 +8,7 @@ import { placementOf, relocateIn, attachPlacement, detachPlacement, type Placeme
 import { rescheduleTimestamp } from '../../../../packages/date/index.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { syncReferences } from './documents.js';
-export const createTaskInput = z.object({ id: z.string().uuid().optional(), title: z.string().max(10000).refine(v=>!!v.trim(),'请输入事项标题'), recordDate: recordDate.nullable().optional(), directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), documentId: z.string().uuid().optional(), groupId: z.string().uuid().optional(), nodeId: z.string().uuid().optional(), afterTaskId: z.string().uuid().optional(), expectedDocumentVersion: z.number().int().optional() }).strict();
+export const createTaskInput = z.object({ id: z.string().uuid().optional(), title: z.string().max(10000).transform(value=>value.trim()?value:''), recordDate: recordDate.nullable().optional(), scheduledStart:z.iso.datetime().optional(),scheduledEnd:z.iso.datetime().optional(),directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), documentId: z.string().uuid().optional(), groupId: z.string().uuid().optional(), nodeId: z.string().uuid().optional(), afterTaskId: z.string().uuid().optional(), expectedDocumentVersion: z.number().int().optional() }).strict().refine(input=>!!input.title.trim()||(input.directRecords===true&&!input.documentId&&!input.groupId),{message:'请输入事项标题',path:['title']});
 export async function insertReference(tx: Tx, ownerId: string, documentId: string, groupId: string, taskId: string, nodeId: string = randomUUID(), afterTaskId?: string) {
   const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId } }); const content = structuredClone(doc.content) as unknown as EditorNode;
   let found = false; walk(content, n => { if (n.type === 'recordGroup' && n.attrs?.groupId === groupId) { n.content ??= []; if (!n.content.some(c => c.attrs?.taskId === taskId)){const index=afterTaskId?n.content.findIndex(c=>c.attrs?.taskId===afterTaskId):-1;n.content.splice(index>=0?index+1:n.content.length,0,{ type: 'taskReference', attrs: { nodeId, taskId } });} found = true; } });
@@ -23,8 +23,12 @@ export async function createTask(ownerId: string, raw: unknown) {
     if (input.documentId) { await ownedNode(tx, ownerId, input.documentId); const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: input.documentId } }); if (input.expectedDocumentVersion !== doc.version) fail('VERSION_CONFLICT', '文档已更新，请重新载入', 409); if (!input.groupId) fail('NO_GROUP', '请选择参与记录组'); }
     const plan=input.documentId?await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:input.documentId}}):null;
     if(input.documentId&&!plan)fail('NOT_DAILY_PLAN','普通文档不能创建计划事项');
-    const date=input.recordDate===undefined?plan?.recordDate??null:input.recordDate;if(plan&&date!==plan.recordDate)fail('DATE_MISMATCH','事项日期必须与承接计划一致，请创建后使用改期操作');
-    const task = await tx.task.create({ data: { id: input.id, ownerId, title: input.title, recordDate: date, dailyDocumentId:plan?.documentId, directCalendar: input.directCalendar ?? false, directRecords: input.directRecords ?? false } });
+    if(input.scheduledEnd&&(!input.scheduledStart||Date.parse(input.scheduledEnd)<=Date.parse(input.scheduledStart)))fail('BAD_TIME','结束时间应晚于开始时间');
+    const user=input.scheduledStart?await tx.user.findUniqueOrThrow({where:{id:ownerId},select:{timezone:true}}):null;
+    const date=input.scheduledStart?formatInTimeZone(input.scheduledStart,user!.timezone,'yyyy-MM-dd'):input.recordDate===undefined?plan?.recordDate??null:input.recordDate;
+    if(input.scheduledStart&&input.recordDate!==undefined&&input.recordDate!==date)fail('DATE_MISMATCH','开始时间应位于记录日期内');
+    if(plan&&date!==plan.recordDate)fail('DATE_MISMATCH','事项日期必须与承接计划一致，请创建后使用改期操作');
+    const task = await tx.task.create({ data: { id: input.id, ownerId, title: input.title, recordDate: date, scheduledStart:input.scheduledStart,scheduledEnd:input.scheduledEnd,dailyDocumentId:plan?.documentId, directCalendar: input.directCalendar ?? false, directRecords: input.directRecords ?? false } });
     if (input.documentId && input.groupId) await insertReference(tx, ownerId, input.documentId, input.groupId, task.id, input.nodeId, input.afterTaskId);
     if(!input.documentId&&date)await relocateIn(tx,ownerId,{...task,recordDate:null},date);
     return toDTO(tx, await ownedTask(tx, ownerId, task.id));

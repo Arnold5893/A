@@ -24,7 +24,7 @@ function TaskRow({task,zone,full=false,titleTooltip=false,showTimes,onOpen,onInt
   draggable={!!onDragStart&&!busy} onDragStart={event=>onDragStart?.(event,task)} onDragEnd={onDragEnd}>
   <input type="checkbox" aria-label={`完成 ${task.title}`} checked={!!task.completed} disabled={busy}
    onPointerDown={onInteract} onChange={async event=>{onInteract?.();setBusy(true);try{await patchTask(task,{completed:event.target.checked});}catch(error){notify((error as Error).message);}finally{setBusy(false);}}}/>
-  <button type="button" className="month-task-title" title={titleTooltip?task.title:undefined} data-tooltip={titleTooltip?task.title:undefined} data-no-tooltip={titleTooltip?undefined:''} onClick={event=>{event.stopPropagation();onInteract?.();onOpen();}}>
+  <button type="button" className="month-task-title" data-tooltip-overflow={titleTooltip?'':undefined} title={titleTooltip?task.title:undefined} data-tooltip={titleTooltip?task.title:undefined} data-no-tooltip={titleTooltip?undefined:''} onClick={event=>{event.stopPropagation();onInteract?.();onOpen();}}>
    {time&&<time>{time}</time>}<span>{task.title}</span>{task.habitId&&<span className="month-habit-label" aria-label="习惯事项">习惯</span>}
   </button>
  </div>;

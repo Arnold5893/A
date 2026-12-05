@@ -6,7 +6,8 @@ export async function openEmailLogin(page:Page){
  await expect(email.or(workspace).or(connection).first()).toBeVisible({timeout:30000});
  if(await email.isVisible())return;
  if(await connection.isVisible()){await connection.click();return;}
- await page.locator('.account-button').click();
- await page.getByRole('button',{name:'退出登录',exact:true}).click();
+ await page.locator('.sidebar-bottom').getByRole('button',{name:/^设置/}).click();
+ await page.getByRole('button',{name:'账户',exact:true}).click();
+ await page.getByRole('button',{name:'切换账户 / 邮箱登录',exact:true}).click();
  await expect(email).toBeVisible();
 }

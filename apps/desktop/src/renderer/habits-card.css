@@ -54,14 +54,15 @@
 .hcm-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 8px;padding:8px 0;border-top:1px solid var(--line-soft,#f1f1f1);font-size:12px;color:var(--muted,#999)}
 .hcm-footer>button{display:flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:6px}
 .hcm-empty{text-align:center;padding:28px 12px;color:var(--muted,#999);font-size:14px}
-.hcm-delete{padding:14px;margin:4px 8px 12px;border-radius:9px;background:var(--hover,#faf7f7);font-size:13px;line-height:1.7}
-.hcm-delete>p{margin:0 0 9px}
-.hcm-delete>label{display:flex;align-items:flex-start;gap:7px;font-size:12px;color:var(--muted,#888)}
-.hcm-delete>label input{margin-top:3px}
 .hcm-delete-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 .hcm-delete-actions>button{padding:6px 10px;border-radius:7px}
-.hcm-delete-actions>button.danger{background:#b95e5b;color:#fff}
 .popover.menu.hcm-menu{width:155px;min-width:155px;max-width:155px}
 .habit-manager button:focus-visible,.habit-manager input:focus-visible{outline:1px solid #c6c0d6;outline-offset:2px;box-shadow:0 0 0 2px #eeebf480}
 .habit-manager button:disabled{opacity:.55;cursor:default}
 @media(max-width:520px){.modal.habits:has(.habit-manager){max-height:calc(100dvh - 24px)}.hcm-list{max-height:calc(100dvh - 150px)}.hcm-row{gap:8px}.hcm-meta{max-width:104px}.hcm-row .hcm-more{opacity:1}.hcm-editor{padding:12px}.hcm-week{gap:6px}.hcm-duration{padding:10px}.hcm-minute-control{gap:5px}.hcm-minute-control input{width:60px}}
+
+.modal.habit-delete-modal{width:min(460px,calc(100vw - 32px));padding:26px 28px;border-radius:12px;z-index:71}
+.modal-overlay:has(+ .habit-delete-modal){z-index:70}
+.habit-delete-modal .modal-head{margin-bottom:16px}.habit-delete-modal .modal-head h2{font-size:20px;font-weight:600;line-height:1.5}
+.habit-delete-description{font-size:14px;line-height:1.8;color:var(--theme-muted,#92999f)}
+.habit-delete-modal .hcm-delete-actions{margin-top:26px;gap:16px}.habit-delete-modal .hcm-delete-actions>button{padding:8px 14px;font-size:14px}.habit-delete-modal .hcm-delete-actions>button.habit-delete-confirm{background:var(--theme-danger,#b65f61);color:var(--danger-contrast,#fff)}

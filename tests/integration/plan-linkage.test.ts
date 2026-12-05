@@ -95,14 +95,14 @@ it('习惯删除、重开与恢复，只影响本次执行',async()=>{
  const {restoreTask}=await import('../../apps/api/src/services/tasks.js');await restoreTask(ownerId,task.id);
  expect((await s.getDocument(ownerId,a.documentId)).tasks.some(t=>t.id===task.id)).toBe(true);
 });
-it('连接关闭的事项改期不被目标默认连接开启，管理视图始终可访问',async()=>{
+it('连接关闭的事项改期不被目标默认连接开启，原事项保留',async()=>{
  const {s,task,documentId}=await newTask('2098-07-01');const doc=await s.getDocument(ownerId,documentId);
  await s.documentSettings(ownerId,documentId,{groups:[{id:doc.groups[0].id,calendarEnabled:false,recordsEnabled:false}]});
  const moved=await s.updateTask(ownerId,task.id,{expectedVersion:task.version,recordDate:'2098-07-02'});
  expect(moved.calendarOverride).toBe(false);expect(moved.recordsOverride).toBe(false);
  const {queryTasks}=await import('../../apps/api/src/services/scope.js');
  expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(false);
- expect((await queryTasks(ownerId,'management',{})).data.some(t=>t.id===task.id)).toBe(true);
+ expect((await s.getDocument(ownerId,moved.dailyDocumentId!)).tasks.some(t=>t.id===task.id)).toBe(true);
 });
 it('跨框移动保留身份和附属属性，撤销恢复原框及顺序',async()=>{
  const {s,task,documentId}=await newTask('2098-08-01');let doc=await s.getDocument(ownerId,documentId);const groupId=randomUUID();
@@ -212,4 +212,14 @@ it('文档删除历史原子恢复完成状态、用时和顺序，重做可重�
  await expect(s.saveDocument(ownerId,documentId,original.content,saved.version,randomUUID(),[task.id])).rejects.toThrow('仍在文档');
  expect((await s.getDocument(ownerId,documentId)).version).toBe(saved.version);
  expect((await s.getDocument(ownerId,documentId)).tasks.some(t=>t.id===task.id)).toBe(false);
+});
+
+it('总记录允许当天空白行，先填用时与日期也可保存；其他入口仍要求标题',async()=>{
+ const s=await services();const task=await s.createTask(ownerId,{title:'',recordDate:'2099-12-01',directRecords:true});
+ expect(task).toMatchObject({title:'',recordDate:'2099-12-01',estimatedMinutes:null,progressPercent:null,hasRecordedTime:false,reflection:null,tags:[],linkedDocumentId:null,customValues:{},completed:false});
+ const timed=await s.manualDuration(ownerId,task.id,'12');const moved=await s.updateTask(ownerId,task.id,{expectedVersion:timed.version,recordDate:'2099-12-02'});
+ expect(moved).toMatchObject({id:task.id,title:'',recordDate:'2099-12-02',actualSeconds:720});
+ const {queryTasks}=await import('../../apps/api/src/services/scope.js');expect((await queryTasks(ownerId,'records',{start:'2099-12-02',end:'2099-12-02'})).data).toEqual(expect.arrayContaining([expect.objectContaining({id:task.id,title:'',actualSeconds:720})]));
+ await expect(s.createTask(ownerId,{title:'',directCalendar:true})).rejects.toThrow('请输入事项标题');
+ const doc=await s.getDocument(ownerId,moved.dailyDocumentId!);await expect(s.createTask(ownerId,{title:'',directRecords:true,documentId:moved.dailyDocumentId!,groupId:doc.groups[0].id,expectedDocumentVersion:doc.version})).rejects.toThrow();
 });

@@ -30,7 +30,7 @@ export interface HabitDTO { id: string; title: string; kind: string; targetMinut
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
-export interface BootstrapDTO { compatibilityReport?:{converted:number;migrated:number;warnings:{taskId?:string;documentId?:string;reason:string}[]}; user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
+export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
 export const taskPatch = z.object({
   targetDocumentId: id.optional(), targetGroupId: id.optional(), targetPosition: z.number().int().nonnegative().optional(),
   clientMutationId: id.optional(), confirmClearDate: z.boolean().optional(),
@@ -55,9 +55,9 @@ export interface Bridge {
   exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
   find(input: { text: string; forward?: boolean; findNext?: boolean }): Promise<{ matches: number; active: number }>;
   findStop(): Promise<void>;
+  editClipboard(action:'copy'|'cut'|'paste'|'pastePlain'):Promise<void>;
 }
 export const operations = {
-  manageTasks:['GET','/tasks/manage'],
   restoreTask:['POST','/tasks/:id/restore'], undoTaskMutation:['POST','/task-mutations/:id/undo'],
   nodeConnections:['PATCH','/nodes/:id/connections'],
   resolveToday:['POST','/today/resolve'],
