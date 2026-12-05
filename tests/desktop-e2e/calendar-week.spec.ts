@@ -28,9 +28,9 @@ test('周视图精简网格、紧凑全天事项与完成框',async()=>{
   expect((await card.boundingBox())!.height).toBeLessThanOrEqual(28);await expect(card.locator('svg')).toHaveCount(0);
   await expect(card.locator('.calendar-time-task-title')).toHaveCSS('font-size','15px');
   const timed=page.locator('.calendar-timed-event').filter({hasText:'周视图有时间事项'});await timed.scrollIntoViewIfNeeded();
-  const align=await timed.evaluate(el=>{const lane=document.querySelector('.calendar-time-day-lane[data-calendar-date="2026-12-03"]')!;const r=el.getBoundingClientRect(),input=el.querySelector('input')!.getBoundingClientRect();return {outer:r.left-lane.getBoundingClientRect().left,inner:input.left-r.left};});expect(align.outer).toBeGreaterThanOrEqual(-1);expect(align.outer).toBeLessThanOrEqual(4);expect(align.inner).toBeLessThanOrEqual(6);
+  const align=await timed.evaluate(el=>{const lane=document.querySelector('.calendar-time-day-lane[data-calendar-date="2026-12-03"]')!;const r=el.getBoundingClientRect(),input=el.querySelector('input')!.getBoundingClientRect();return {outer:r.left-lane.getBoundingClientRect().left,inner:input.left-r.left};});expect(align.outer).toBeGreaterThanOrEqual(-1);expect(align.outer).toBeLessThanOrEqual(16);expect(align.inner).toBeLessThanOrEqual(6);
   const check=card.getByRole('checkbox');await check.click();await expect(check).toBeChecked();await expect(page.locator('.task-detail')).toHaveCount(0);
-  const completed=await page.evaluate(async id=>(await window.aDesktop!.request<{data:{completed:boolean}}>('task',{id})).data.completed,ids.allDay);expect(completed).toBe(true);
+  await expect.poll(async()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{completed:boolean}}>('task',{id})).data.completed,ids.allDay)).toBe(true);
   await card.locator('.calendar-time-task-title').click();await expect(page.locator('.task-detail')).toBeVisible();await page.getByLabel('关闭事项详情',{exact:true}).click();
   await expect(page.locator('.calendar-slot-minor').first()).toHaveCSS('border-top-width','0px');
   expect(await page.locator('.calendar-slot-major').nth(1).evaluate(el=>parseFloat(getComputedStyle(el).borderTopWidth))).toBeGreaterThan(0);

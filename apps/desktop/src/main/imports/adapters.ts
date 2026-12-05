@@ -6,6 +6,7 @@ import iconv from 'iconv-lite';
 import { unzipSync } from 'fflate';
 import { parseHTML } from 'linkedom';
 import { IMPORT_LIMITS, type EditorNode } from '../../../../../packages/contracts/index.js';
+import { isImageSource, isImageWidth } from '../../../../../packages/contracts/images.js';
 type Ast = { type: string; value?: string; depth?: number; checked?: boolean | null; ordered?: boolean; start?: number; url?: string; alt?: string; lang?: string; children?: Ast[] };
 const text = (value: string): EditorNode => ({ type: 'text', text: value });
 const paragraph = (value: string): EditorNode => ({ type: 'paragraph', ...(value ? { content: [text(value)] } : {}) });
@@ -26,7 +27,12 @@ export function convertMarkdown(value: string) {
     switch(n.type) {
       case 'root': return children(n);
       case 'text': return n.value ? [text(n.value)] : [];
-      case 'paragraph': return [{type:'paragraph',content:children(n)}];
+      case 'paragraph': {
+        const result: EditorNode[] = []; let inline: EditorNode[] = [];
+        const flush = () => { if (inline.length) result.push({type:'paragraph',content:inline}); inline = []; };
+        for (const child of children(n)) { if (child.type === 'image') { flush(); result.push(child); } else inline.push(child); }
+        flush(); return result.length ? result : [paragraph('')];
+      }
       case 'heading': return [{type:'heading',attrs:{level:Math.min(n.depth??1,4)},content:children(n)}];
       case 'strong': return mark(n,'bold'); case 'emphasis': return mark(n,'italic'); case 'delete': return mark(n,'strike');
       case 'inlineCode': return [{...text(n.value??''),marks:[{type:'code'}]}];
@@ -38,9 +44,17 @@ export function convertMarkdown(value: string) {
         for(const item of n.children??[]) { const type=item.checked!=null?'taskList':n.ordered?'orderedList':'bulletList'; if((run as EditorNode | null)?.type!==type){run={type,attrs:type==='orderedList'?{start:n.start??1}:undefined,content:[]};result.push(run);}run!.content!.push({type:type==='taskList'?'taskItem':'listItem',...(type==='taskList'?{attrs:{checked:item.checked??false}}:{}),content:children(item)}); } return result;
       }
       case 'link': if(safeHref(n.url??''))return mark(n,'link',{href:n.url!});warnings.push('相对或不安全链接保留文字，未迁移目标');return children(n);
-      case 'image': warnings.push('图片未导入，仅保留替代文字');return [text(n.alt||'图片未导入')];
+      case 'image': if(isImageSource(n.url))return [{type:'image',attrs:{src:n.url,alt:n.alt??''}}];warnings.push('外部或不支持的图片未导入，仅保留替代文字');return [text(n.alt||'图片未导入')];
       case 'table': return [{type:'table',content:(n.children??[]).map((row,i)=>({type:'tableRow',content:(row.children??[]).map(cell=>({type:i===0?'tableHeader':'tableCell',content:[{type:'paragraph',content:children(cell)}]}))}))}];
-      case 'html': warnings.push('HTML 按可见文字保留，不执行脚本');return n.value?[text(n.value)]:[];
+      case 'html': {
+        // Resized images export as HTML because Markdown has no standard width syntax.
+        if (/^\s*<img\s[^>]*>\s*$/i.test(n.value??'')) {
+          const {document}=parseHTML(n.value!);const image=document.querySelector('img');
+          const src=image?.getAttribute('src'),width=Number(image?.getAttribute('width'));
+          if(isImageSource(src))return [{type:'image',attrs:{src,alt:image?.getAttribute('alt')??'',...(isImageWidth(width)?{width}:{})}}];
+        }
+        warnings.push('HTML 按可见文字保留，不执行脚本');return n.value?[text(n.value)]:[];
+      }
       case 'definition': warnings.push('引用链接定义保留为文字');return [paragraph(n.url??'')];
       default: if(n.children)return children(n);if(n.value)return[text(n.value)];warnings.push(`未支持的对象：${n.type}`);return[];
     }

@@ -3,6 +3,7 @@ import { db, type Tx } from '../db/index.js';
 import { activeNodeIds, fail } from './common.js';
 import type { FieldDTO, TaskDTO } from '../../../../packages/contracts/index.js';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { shiftDay, timestamp } from '../../../../packages/date/index.js';
 export const taskInclude = { entries: true, tags: { include: { tag: true } } } as const;
 export type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 export async function scopeWhere(tx: Tx, ownerId: string, target: 'calendar' | 'records' | 'connected'): Promise<Prisma.TaskWhereInput> {
@@ -62,8 +63,18 @@ export async function recordTask(tx: Tx, viewerId: string, taskId: string) {
 }
 export async function queryTasks(ownerId: string, target: 'calendar' | 'records', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
   await canReadRecords(db, viewerId, ownerId);
+  let dateFilter:Prisma.TaskWhereInput|undefined;
+  if(query.start||query.end){
+    const byRecord:Prisma.TaskWhereInput={OR:[{recordDate:null},{recordDate:{gte:query.start,lte:query.end}}]};
+    if(target==='calendar'){
+      const owner=await db.user.findUniqueOrThrow({where:{id:ownerId},select:{timezone:true}});
+      const start=query.start?new Date(timestamp(query.start,'00:00',owner.timezone)):undefined;
+      const end=query.end?new Date(timestamp(shiftDay(query.end,1),'00:00',owner.timezone)):undefined;
+      dateFilter={OR:[byRecord,{scheduledStart:{not:null,lt:end},scheduledEnd:{gt:start}}]};
+    }else dateFilter=byRecord;
+  }
   const where: Prisma.TaskWhereInput = { AND: [await scopeWhere(db, ownerId, target),
-    ...(query.start || query.end ? [{ OR: [{ recordDate: null }, { recordDate: { gte: query.start, lte: query.end } }] }] : []),
+    ...(dateFilter?[dateFilter]:[]),
     ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[{completed:query.completion==='completed'}]:[])] };
   const preference=target==='records'&&!query.sort?await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId:viewerId,contextKey:viewerId===ownerId?'records':`shared-${ownerId}`}}}):null;const manual=(preference?.settings as {rowOrder?:string[]}|undefined)?.rowOrder??[];
   const sort = query.sort ?? (target === 'records' ? manual.length?'__manual':'createdAt' : 'id'); const direction = query.direction ?? (sort==='__manual'?'asc':target === 'records' ? 'desc' : 'asc');

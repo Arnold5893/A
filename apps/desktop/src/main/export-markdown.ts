@@ -1,5 +1,7 @@
 import type { EditorNode, TaskDTO } from '../../../../packages/contracts/index.js';
+import { isImageWidth } from '../../../../packages/contracts/images.js';
 const cell=(text:string)=>text.replaceAll('|','\\|').replaceAll('\n','<br>');
+const htmlAttribute=(value:unknown)=>String(value??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\n',' ');
 export function documentMarkdown(node:EditorNode,tasks:Map<string,TaskDTO>,depth=0):string{
  const children=()=>node.content?.map(n=>documentMarkdown(n,tasks,depth)).join('')??'';
  if(node.type==='text'){
@@ -14,6 +16,7 @@ export function documentMarkdown(node:EditorNode,tasks:Map<string,TaskDTO>,depth
  if(node.type==='blockquote')return children().trim().split('\n').map(line=>'> '+line).join('\n')+'\n\n';
  if(node.type==='codeBlock')return '\`\`\`'+String(node.attrs?.language??'')+'\n'+children()+'\n\`\`\`\n\n';
  if(node.type==='horizontalRule')return '---\n\n';
+ if(node.type==='image')return isImageWidth(node.attrs?.width)?'<img src="'+htmlAttribute(node.attrs?.src)+'" alt="'+htmlAttribute(node.attrs?.alt)+'" width="'+node.attrs.width+'" />\n\n':'!['+String(node.attrs?.alt??'').replaceAll('\\','\\\\').replaceAll('[','\\[').replaceAll(']','\\]').replaceAll('\n',' ')+']('+String(node.attrs?.src??'')+')\n\n';
  if(['bulletList','orderedList','taskList'].includes(node.type))return (node.content??[]).map((item,i)=>{const prefix=node.type==='taskList'?'- ['+(item.attrs?.checked?'x':' ')+'] ':node.type==='orderedList'?(i+1)+'. ':'- ';return prefix+(item.content??[]).map(n=>documentMarkdown(n,tasks,depth+1)).join('').trim().replaceAll('\n','\n  ');}).join('\n')+'\n\n';
  if(node.type==='table'){
   const rows=(node.content??[]).map(row=>(row.content??[]).map(c=>cell((c.content??[]).map(n=>documentMarkdown(n,tasks)).join('').trim())));
