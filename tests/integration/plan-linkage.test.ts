@@ -223,3 +223,14 @@ it('总记录允许当天空白行，先填用时与日期也可保存；其他�
  await expect(s.createTask(ownerId,{title:'',directCalendar:true})).rejects.toThrow('请输入事项标题');
  const doc=await s.getDocument(ownerId,moved.dailyDocumentId!);await expect(s.createTask(ownerId,{title:'',directRecords:true,documentId:moved.dailyDocumentId!,groupId:doc.groups[0].id,expectedDocumentVersion:doc.version})).rejects.toThrow();
 });
+
+it('文档草稿原子创建及改名，过期事项版本不会覆盖其他入口',async()=>{
+ const s=await services();const {documentId}=await s.ensureDaily(ownerId,'2092-07-01');let doc=await s.getDocument(ownerId,documentId);const id=randomUUID();
+ let content=structuredClone(doc.content) as unknown as EditorNode;content.content!.find(n=>n.type==='recordGroup')!.content!.push({type:'taskReference',attrs:{nodeId:randomUUID(),taskId:id,draftTitle:'自动同步'}});
+ doc=await s.saveDocument(ownerId,documentId,content,doc.version);let task=doc.tasks.find(t=>t.id===id)!;expect(task.title).toBe('自动同步');expect(task.habitId).toBeNull();
+ content=structuredClone(doc.content) as unknown as EditorNode;const ref=content.content!.find(n=>n.type==='recordGroup')!.content!.find(n=>n.attrs?.taskId===id)!;ref.attrs={...ref.attrs,draftTitle:'改名同步',draftVersion:task.version};
+ doc=await s.saveDocument(ownerId,documentId,content,doc.version);task=doc.tasks.find(t=>t.id===id)!;expect(task.title).toBe('改名同步');expect(JSON.stringify(doc.content)).not.toContain('draftTitle');
+ content=structuredClone(doc.content) as unknown as EditorNode;content.content!.find(n=>n.type==='recordGroup')!.content!.find(n=>n.attrs?.taskId===id)!.attrs={...ref.attrs,draftTitle:'旧草稿',draftVersion:task.version};
+ await s.updateTask(ownerId,id,{expectedVersion:task.version,title:'其他入口更新'});const fresh=await s.getDocument(ownerId,documentId);
+ await expect(s.saveDocument(ownerId,documentId,content,fresh.version)).rejects.toThrow('事项已更新');expect((await s.getDocument(ownerId,documentId)).tasks.find(t=>t.id===id)?.title).toBe('其他入口更新');
+});
