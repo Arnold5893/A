@@ -1,10 +1,11 @@
+import {ToolbarSearch} from '../../components/ToolbarSearch';
 import {recordDateRange,type RecordDateFilter} from '../../../../../../packages/records/date-filter.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, FileText, Folder as FolderIcon, LayoutGrid, List, Layers, Search, X, Upload } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, FileText, Folder as FolderIcon, LayoutGrid, List, Layers, Upload } from 'lucide-react';
 import { today } from '../../../../../../packages/date/index.js';
 import type { TreeNode } from '../../../../../../packages/contracts/index.js';
 import { api, openCreatedNode, useAction, useApp } from '../../lib/api';
-import { IconButton, Menu, LoadState } from '../../components/ui';
+import { Menu, LoadState } from '../../components/ui';
 import { ContextCard, type CardPoint } from '../../components/ContextCard';
 import { FolderPreview } from './FolderPreview';
 import { groupDocuments, type DatedDocument, type MonthGroup } from './folder-time';
@@ -14,9 +15,7 @@ import { relativeDateRange } from './folder-date-filter';
 
 export function DailyFolderView({node,onImport}:{node:TreeNode;onImport:()=>void}){
  const {nodes,bootstrap,navigate}=useApp();const {run,pending}=useAction();const browse=useFolderBrowse(node.id);const {state,patch}=browse;
- const [groupPoint,setGroupPoint]=useState<CardPoint|null>(null),[searchOpen,setSearchOpen]=useState(false);
- const searchInput=useRef<HTMLInputElement>(null),searchButton=useRef<HTMLButtonElement>(null);
- useEffect(()=>{if(searchOpen)searchInput.current?.focus({preventScroll:true});},[searchOpen]);
+ const [groupPoint,setGroupPoint]=useState<CardPoint|null>(null);
  const zone=bootstrap.user.timezone;
  const [currentDate,setCurrentDate]=useState(()=>today(zone));
  useEffect(()=>{const update=()=>setCurrentDate(today(zone));update();const timer=setInterval(update,30000);window.addEventListener('focus',update);return()=>{clearInterval(timer);window.removeEventListener('focus',update);};},[zone]);
@@ -43,11 +42,7 @@ export function DailyFolderView({node,onImport}:{node:TreeNode;onImport:()=>void
  if(!browse.ready)return <div className="folder-page"><LoadState error={browse.error} retry={()=>void browse.retry()}/></div>;
  return <div className="folder-page daily-folder"><div className="page-heading"><h1>{node.title}</h1></div>
   <div className="folder-toolbar"><div className="view-tabs"><button className={state.view==='gallery'?'selected':''} onClick={()=>setView('gallery')}><LayoutGrid size={16}/>画廊</button><button className={state.view==='list'?'selected':''} onClick={()=>setView('list')}><List size={16}/>列表</button></div><span className="spacer"/>
-   <div className={`daily-folder-search-slot ${searchOpen||state.search?'open':''}`}><div className="daily-folder-search">
-    <IconButton ref={searchButton} label="搜索文档" aria-expanded={searchOpen||!!state.search} onClick={()=>{setSearchOpen(true);searchInput.current?.focus({preventScroll:true});}}><Search size={17}/></IconButton>
-    <input ref={searchInput} aria-label="搜索每日计划文档" placeholder="搜索文档" tabIndex={searchOpen||state.search?0:-1} aria-hidden={!searchOpen&&!state.search} value={state.search} onChange={event=>patch({search:event.target.value})} onKeyDown={event=>{if(event.key==='Escape'){patch({search:''});setSearchOpen(false);searchButton.current?.focus({preventScroll:true});}}}/>
-    <IconButton label="关闭文档搜索" tabIndex={searchOpen||state.search?0:-1} onClick={()=>{patch({search:''});setSearchOpen(false);searchButton.current?.focus({preventScroll:true});}}><X size={14}/></IconButton>
-   </div></div>
+   <ToolbarSearch value={state.search} onChange={search=>patch({search})} label="搜索文档" inputLabel="搜索每日计划文档" closeLabel="关闭文档搜索" placeholder="搜索文档"/>
    <button className={`button subtle ${grouping==='time'?'active':''}`} onClick={event=>{const bounds=event.currentTarget.getBoundingClientRect();setGroupPoint({x:bounds.left,y:bounds.bottom+5});}}><Layers size={16}/>分组</button>
    <FolderDateFilter value={dateFilter} onChange={dateFilter=>patch({dateFilter,start:null,end:null,relativeDate:null})} currentDate={currentDate}/>
 

@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover';
 import {Clock,CalendarClock} from 'lucide-react';
 import {formatInTimeZone} from 'date-fns-tz';
 import {CalendarPanel} from './CalendarPanel';
+import {FieldFeedback} from './ui';
 import {normalizeTemporalValue,type TemporalMode} from './temporal-value';
 import './temporal-picker.css';
 function TimeColumn({label,count,value,onChange}:{label:string;count:number;value:number;onChange:(value:number)=>void}){
@@ -23,5 +24,5 @@ export function TemporalInput({value,onChange,label,mode='time',disabled=false,z
  <Popover.Portal><Popover.Content aria-label={`${label}选择器`} className={`popover temporal-picker ${mode==='datetime-local'?'with-date':''}`} sideOffset={7} align="start" collisionPadding={10} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();if(commit(draft))setOpen(false);}}}>
  <div className="temporal-picker-body">{mode==='datetime-local'&&<div className="temporal-calendar"><CalendarPanel zone={zone} value={draft.slice(0,10)} onChange={date=>setDraft(`${date}T${time}`)}/></div>}<div className="time-columns"><TimeColumn label="小时" count={24} value={hour} onChange={h=>chooseTime(h,minute)}/><TimeColumn label="分钟" count={60} value={minute} onChange={m=>chooseTime(hour,m)}/></div></div>
  <div className="temporal-footer"><button type="button" onClick={()=>{commit('');setOpen(false);}}>清除</button><span/><button type="button" onClick={()=>setOpen(false)}>取消</button><button type="button" className="temporal-apply" onClick={()=>{if(commit(draft))setOpen(false);}}>确定</button></div>
- </Popover.Content></Popover.Portal></Popover.Root>{error&&<span id={id} className="temporal-error" role="alert">{error}</span>}</div>;
+ </Popover.Content></Popover.Portal></Popover.Root><FieldFeedback id={id} className="temporal-error" message={error}/></div>;
 }

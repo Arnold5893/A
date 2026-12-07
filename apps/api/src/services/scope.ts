@@ -72,7 +72,7 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
     ...(dateFilter?[dateFilter]:[]),
     ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[query.completion==='completed'?{completed:true}:{OR:[{completed:false},{completed:null}]}]:[])] };
   const preference=target==='records'&&!query.sort?await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId:viewerId,contextKey:viewerId===ownerId?'records':`shared-${ownerId}`}}}):null;const manual=(preference?.settings as {rowOrder?:string[]}|undefined)?.rowOrder??[];
-  const sort = query.sort ?? (target === 'records' ? manual.length?'__manual':'createdAt' : 'id'); const direction = query.direction ?? (sort==='__manual'?'asc':target === 'records' ? 'desc' : 'asc');
+  const sort = query.sort ?? (target === 'records' ? manual.length?'__manual':'recordDate' : 'id'); const direction = query.direction ?? 'asc';
   const fields=await db.customField.findMany({where:{ownerId,archivedAt:null}});
   const property=recordProperty(sort,fields as FieldDTO[]);
   const internal=['createdAt','id','__manual'].includes(sort);
@@ -82,7 +82,7 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
   else {
     // A single server-side comparator orders all matching IDs before pagination.
     // Only projected sort values are loaded here; full task DTOs are loaded for the selected page.
-    const candidates=await db.task.findMany({where,select:{id:true,title:true,recordDate:true,estimatedMinutes:true,estimatedRaw:true,completed:true,progressPercent:true,reflection:true,customValues:true,linkedDocumentId:true,entries:{select:{durationSeconds:true,rawText:true}},tags:{select:{tag:{select:{name:true}}}}}});
+    const candidates=await db.task.findMany({where,select:{id:true,title:true,recordDate:true,scheduledStart:true,createdAt:true,estimatedMinutes:true,estimatedRaw:true,completed:true,progressPercent:true,reflection:true,customValues:true,linkedDocumentId:true,entries:{select:{durationSeconds:true,rawText:true}},tags:{select:{tag:{select:{name:true}}}}}});
     const relation=property?.kind==='relation';
     const labels=relation?new Map((await db.node.findMany({where:{ownerId},select:{id:true,title:true}})).map(node=>[node.id,node.title])):new Map<string,string>();
     const value=(task:typeof candidates[number]):SortValue=>{
@@ -99,7 +99,7 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
       if(relation)return {value:typeof custom==='string'?labels.get(custom):null};
       return {value:custom as SortValue['value']};
     };
-    candidates.sort((a,b)=>compareRecordValues(value(a),value(b),property??{kind:'number',label:'手动顺序'},direction==='desc')||a.id.localeCompare(b.id));
+    candidates.sort((a,b)=>compareRecordValues(value(a),value(b),property??{kind:'number',label:'手动顺序'},direction==='desc')||(sort==='__manual'?(compareRecordValues({value:a.recordDate},{value:b.recordDate},{kind:'date',label:''},false)||compareRecordValues({value:a.scheduledStart?.getTime()},{value:b.scheduledStart?.getTime()},{kind:'number',label:''},false)||a.createdAt.getTime()-b.createdAt.getTime()):0)||a.id.localeCompare(b.id));
     const offset=query.cursor?candidates.findIndex(task=>task.id===query.cursor)+1:0;const ids=candidates.slice(offset,offset+(query.limit??50)+1).map(task=>task.id);
     const selected=await db.task.findMany({where:{id:{in:ids}},include:taskInclude});items=ids.map(id=>selected.find(task=>task.id===id)!);
   }

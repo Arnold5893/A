@@ -1,3 +1,4 @@
+import {resolveRecordSorting,mergeRecordRowOrder} from '../../packages/records/sorting.js';
 import { expect,it } from 'vitest';
 import { compareRecordValues,recordProperty,sortDirections,type PropertyKind } from '../../packages/records/sorting.js';
 it('排序说明与属性类型一致，日期和数值不显示字母排序',()=>{
@@ -16,4 +17,9 @@ it('文本使用中文自然顺序，选项顺序独立于名称，多选与录�
 });
 it.each([false,true])('未解析时长在数值之后、空值之前（降序 %s）',desc=>{
  const property={kind:'duration' as const,label:''};expect(compareRecordValues({value:0},{value:'待定',unparsed:true},property,desc)).toBeLessThan(0);expect(compareRecordValues({value:'待定',unparsed:true},{value:null},property,desc)).toBeLessThan(0);
+});
+
+it('旧空排序恢复时间升序，真实行顺序和显式属性排序得到保留',()=>{
+ expect(resolveRecordSorting([])).toEqual([{id:'recordDate',desc:false}]);expect(resolveRecordSorting(undefined,[])).toEqual([{id:'recordDate',desc:false}]);expect(resolveRecordSorting([],['b','a'])).toEqual([]);expect(resolveRecordSorting([{id:'title',desc:true}],['b','a'])).toEqual([{id:'title',desc:true}]);
+ expect(mergeRecordRowOrder(['a','hidden','b','tail'],['a','b'],['b','a'])).toEqual(['b','hidden','a','tail']);
 });

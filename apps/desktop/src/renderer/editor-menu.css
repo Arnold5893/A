@@ -1,4 +1,4 @@
-.popover.menu.editor-context-menu,.editor-context-menu .hover-submenu-panel{width:176px;min-width:176px;max-width:176px;padding:5px;background:var(--theme-hover,#f5f5f5);max-height:calc(100vh - 16px);overflow-y:auto;scrollbar-width:none;animation:none}
+.popover.menu.editor-context-menu,.editor-context-menu .hover-submenu-panel{width:176px;min-width:176px;max-width:176px;padding:5px;background:var(--floating-surface);max-height:calc(100vh - 16px);overflow-y:auto;scrollbar-width:none;animation:none}
 .editor-context-menu::-webkit-scrollbar,.editor-context-menu .hover-submenu-panel::-webkit-scrollbar{display:none}
 .editor-context-menu .hover-submenu-panel{width:168px;min-width:168px;max-width:168px;z-index:102}
 .editor-context-menu.menu .menu-item{font-size:13px;padding:4px 7px;min-height:30px;gap:8px;line-height:21px;font-weight:400}

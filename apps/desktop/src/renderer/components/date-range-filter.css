@@ -1,11 +1,11 @@
-.date-range-filter-popover{width:252px;max-width:calc(100vw - 16px);padding:12px;border-radius:10px;max-height:var(--radix-popover-content-available-height);overflow:auto;z-index:110}
+.date-range-filter-popover{width:var(--picker-calendar-width,252px);max-width:calc(100vw - 16px);padding:12px;border-radius:var(--picker-radius,10px);max-height:var(--radix-popover-content-available-height);overflow:auto;z-index:110}
 .date-range-filter-panel{font-size:13px;color:var(--theme-ink,#343434)}
 .date-range-controls{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:9px}
 .date-range-controls select,.date-range-controls input{height:28px;border:1px solid var(--theme-line,#e5e5e5);border-radius:6px;padding:4px 8px;background-color:var(--theme-hover,#f7f7f7);min-width:0}
 .date-range-controls select{flex:none}.date-range-controls input{flex:1;width:54px;font-variant-numeric:tabular-nums}
 .date-range-month{display:flex;align-items:center;gap:2px;margin:0 0 4px;height:28px}.date-range-month>strong{font-weight:600;font-size:13px}.date-range-month>span{flex:1}.date-range-month .icon-button{width:25px;height:25px}
-.date-range-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px 0;text-align:center}.date-range-calendar .weekday{display:flex;align-items:center;justify-content:center;height:24px;font-size:12px;color:var(--theme-muted,#999)}
-.date-range-calendar>button{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;min-width:0;width:100%;height:29px;margin:0;padding:0;border:0;border-radius:0;font-size:13px;background:transparent}
+.date-range-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--picker-day-gap,3px) 0;text-align:center}.date-range-calendar .weekday{display:flex;align-items:center;justify-content:center;height:24px;font-size:12px;color:var(--theme-muted,#999)}
+.date-range-calendar>button{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;min-width:0;width:100%;height:var(--picker-day-height,29px);margin:0;padding:0;border:0;border-radius:0;font-size:13px;background:transparent}
 .date-range-calendar>button>span{display:flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:5px;z-index:1;font-variant-numeric:tabular-nums}
 .date-range-calendar .other-month{color:var(--theme-muted,#aaa)}
 .date-range-calendar .in-range::before{content:'';position:absolute;inset:1px 0;background:var(--theme-accent-soft,#f5f3ff);z-index:0}

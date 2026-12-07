@@ -46,8 +46,6 @@ export interface Bridge {
   draft: { read(id: string): Promise<{ content: EditorNode; version: number } | null>; write(id: string, value: { content: EditorNode; version: number }): Promise<void>; clear(id: string): Promise<void> };
   imports: { selectFiles(): Promise<ImportFile[]>; start(input: { fileRefs: string[]; targetFolderId: string | null; encoding?: string }): Promise<ImportResult[]>; status(): Promise<ImportResult[]>; retry(id: string, encoding?: string): Promise<ImportResult[]>; cancel(): Promise<void> };
   exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
-  find(input: { text: string; forward?: boolean; findNext?: boolean }): Promise<{ matches: number; active: number }>;
-  findStop(): Promise<void>;
   editClipboard(action:'copy'|'cut'|'paste'|'pastePlain'):Promise<void>;
 }
 export const operations = {

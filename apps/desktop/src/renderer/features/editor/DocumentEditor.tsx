@@ -1,3 +1,4 @@
+import {registerSearchEditor} from './document-search';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type CardPoint } from '../../components/ContextCard';
 import { createPortal } from 'react-dom';
@@ -52,6 +53,7 @@ function EditorLoaded({node,initial,notify,navigate,refresh,run}:LoadedProps){
  },[node.id,notify]);
  const editor=useEditor({extensions,content:initial.content,editorProps:{attributes:{class:'prose-editor','aria-label':'文档正文'},handleDOMEvents:{keydown:(view,event)=>event.key==='Enter'&&(event.isComposing||event.keyCode===229||view.composing)}},onUpdate:({editor})=>{const previous=planReferences(lastDoc.current.content);editor.state.doc.descendants(n=>{if(n.type.name==='taskReference'&&typeof n.attrs.draftTitle==='string'&&!previous.has(String(n.attrs.taskId)))created.current.add(String(n.attrs.taskId));});dirty.current=true;setSaveStatus('dirty');if(timer.current)clearTimeout(timer.current);void bridge().draft.write(node.id,{content:editor.getJSON()as EditorNode,version:version.current}).catch(e=>notify(e.message));timer.current=setTimeout(()=>void save(),700);}},[extensions]);
  editorRef.current=editor;
+ useEffect(()=>editor?registerSearchEditor(editor):undefined,[editor]);
 
  useEffect(()=>{if(!editor)return;const update=(event:Event)=>{const target=event.target;if(!(target instanceof Element))return;if(target.closest('[data-format-document="'+node.id+'"]'))return;setFormatVisible(!editor.isDestroyed&&editor.view.dom.contains(target)&&!target.closest('input,textarea,select,[contenteditable="false"]'));};document.addEventListener('pointerdown',update,true);document.addEventListener('focusin',update,true);return()=>{document.removeEventListener('pointerdown',update,true);document.removeEventListener('focusin',update,true);};},[editor,node.id]);
  useEffect(()=>registerDocumentFlusher(node.id,async()=>{await save();if(dirty.current)throw new Error('请先保存或处理文档草稿后再继续操作');}),[node.id,save]);

@@ -7,6 +7,16 @@ beforeAll(async()=>{const url=process.env.TEST_DATABASE_URL??'postgresql://dayli
 afterAll(async()=>{await (await database()).$disconnect();});
 async function seed(patches:Prisma.TaskUncheckedCreateInput[]){const db=await database(),prefix=randomUUID();const tasks=[];for(const patch of patches)tasks.push(await db.task.create({data:{title:String(tasks.length),...patch,ownerId,directRecords:true,reflection:prefix}}));return {prefix,tasks};}
 async function sorted(q:string,sort:string,direction:'asc'|'desc',limit=100,cursor?:string){const {queryTasks}=await import('../../apps/api/src/services/scope.js');return queryTasks(ownerId,'records',{q,sort,direction,limit,cursor});}
+it('无排序或旧空排序配置默认按日期升序，手动顺序优先',async()=>{
+ const {prefix,tasks}=await seed([{ownerId,recordDate:'2026-12-07'},{ownerId,recordDate:'2026-12-03'},{ownerId,recordDate:'2026-12-05'},{ownerId,recordDate:null}]);
+ const db=await database(),{queryTasks}=await import('../../apps/api/src/services/scope.js');
+ await db.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey:'records'}},create:{ownerId,contextKey:'records',settings:{sorting:[],dateFilter:{mode:'all'},rowOrder:[]}},update:{settings:{sorting:[],dateFilter:{mode:'all'},rowOrder:[]}}});
+ const first=await queryTasks(ownerId,'records',{q:prefix,limit:2});expect(first.data.map(task=>task.id)).toEqual([tasks[1].id,tasks[2].id]);
+ const next=await queryTasks(ownerId,'records',{q:prefix,limit:2,cursor:first.meta.nextCursor!});expect(next.data.map(task=>task.id)).toEqual([tasks[0].id,tasks[3].id]);
+ await db.viewPreference.update({where:{ownerId_contextKey:{ownerId,contextKey:'records'}},data:{settings:{sorting:[],rowOrder:[tasks[0].id,tasks[2].id,tasks[1].id]}}});
+ expect((await queryTasks(ownerId,'records',{q:prefix})).data.map(task=>task.id)).toEqual([tasks[0].id,tasks[2].id,tasks[1].id,tasks[3].id]);
+ await db.viewPreference.delete({where:{ownerId_contextKey:{ownerId,contextKey:'records'}}});
+});
 it('日期筛选排除无日期及范围外记录，同日按开始时间排序，分页不漏项',async()=>{
  const {prefix,tasks}=await seed([{ownerId,recordDate:'2026-12-07',scheduledStart:new Date('2026-12-07T12:00Z')},{ownerId,recordDate:'2026-12-07',scheduledStart:new Date('2026-12-07T10:00Z')},{ownerId,recordDate:'2026-12-07'},{ownerId,recordDate:null},{ownerId,recordDate:'2026-12-06'},{ownerId,recordDate:'2026-12-14'}]);
  const {queryTasks}=await import('../../apps/api/src/services/scope.js');const query={q:prefix,start:'2026-12-07',end:'2026-12-13',sort:'recordDate',direction:'asc' as const,limit:2};

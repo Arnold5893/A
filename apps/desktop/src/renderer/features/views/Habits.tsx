@@ -7,7 +7,7 @@ import * as Popover from '@radix-ui/react-popover';
 import type { HabitDTO } from '../../../../../../packages/contracts/index.js';
 import { today } from '../../../../../../packages/date/index.js';
 import { api, invalidate, useAction, useApp } from '../../lib/api';
-import { IconButton, Modal } from '../../components/ui';
+import { IconButton, Modal, FieldFeedback } from '../../components/ui';
 import { LiveInput } from '../../components/LiveInput';
 import '../../habits-card.css';
 
@@ -28,7 +28,7 @@ function TargetMinutes({habit,save}:{habit:HabitDTO;save:(minutes:number)=>Promi
  return <div className="hcm-duration">
   <label htmlFor={'habit-target-'+habit.id}><Clock size={15}/>每日目标</label>
   <div className="hcm-minute-control"><input id={'habit-target-'+habit.id} aria-label="每日目标分钟" type="number" min="1" step="1" value={text} disabled={pending} onChange={event=>{setText(event.target.value);setError('');}} onBlur={commit} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.blur();}}}/><span>分钟／天</span></div>
-  {error&&<p className="hcm-error" role="alert">{error}</p>}
+  <FieldFeedback message={error}/>
   <p>按当天分段用时累计，达到目标自动完成。修改目标影响之后生成的记录，历史用时保持不变。</p>
  </div>;
 }

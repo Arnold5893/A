@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import '../../calendar-theme.css';
 import { useQuery } from '@tanstack/react-query';
 import {
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   MoreHorizontal,
@@ -17,7 +18,7 @@ import { today, shiftDay, timestamp } from '../../../../../../packages/date/inde
 import { allTasks, api, invalidate, useAction, useApp } from '../../lib/api';
 import { ContextCard, type CardPoint } from '../../components/ContextCard';
 import { TemporalInput } from '../../components/TemporalInput';
-import { IconButton, LoadState, Menu, Modal } from '../../components/ui';
+import { IconButton, LoadState, Menu, Modal, Field, FieldFeedback } from '../../components/ui';
 import { useShortcuts } from '../../lib/shortcuts';
 import { displayCombo } from '../../lib/shortcut-keys';
 
@@ -58,6 +59,8 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
   const { run, pending } = useAction();
   const [context,setContext]=useState<{point:CardPoint;date:string|null}|null>(null);
   const [entry,setEntry]=useState<{date:string|null;title:string;startTime?:string;endTime?:string}|null>(null);
+  const [entryError,setEntryError]=useState('');
+  useEffect(()=>setEntryError(''),[entry?.date]);
   const query = useQuery({
     queryKey: ['calendar', range.start, range.end],
     queryFn: () => allTasks('calendar', range),
@@ -182,11 +185,11 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
           )}
         </div>
       )}
-      <Modal open={!!entry} onOpenChange={open=>{if(!open)setEntry(null);}} title="新建事项">
-        <form onSubmit={event=>{event.preventDefault();if(entry?.title.trim())void run(async()=>{await add(entry.title.trim(),entry.date,entry.startTime,entry.endTime);setEntry(null);});}}>
-          <p className="muted">{entry?.date??'未安排日期'}</p><input autoFocus aria-label="新事项名称" className="context-new-task" value={entry?.title??''} disabled={pending} onChange={event=>setEntry(value=>value?{...value,title:event.target.value}:value)} onKeyDown={event=>{if(event.key==='Enter'&&(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229))event.preventDefault();}}/>
-          {entry?.date&&<div className="time-pair"><label>开始时间<TemporalInput label="新事项开始时间" zone={zone} value={entry.startTime??''} onChange={value=>setEntry(current=>current?{...current,startTime:value}:current)}/></label><label>结束时间<TemporalInput label="新事项结束时间" zone={zone} value={entry.endTime??''} onChange={value=>setEntry(current=>current?{...current,endTime:value}:current)}/></label></div>}
-          <footer className="modal-footer"><button type="submit" className="button primary" disabled={pending||!entry?.title.trim()}>创建</button></footer>
+      <Modal open={!!entry} onOpenChange={open=>{if(!open)setEntry(null);}} title="新建事项" size="compact">
+        <form className="modal-form" onSubmit={event=>{event.preventDefault();if(entry?.title.trim())void run(async()=>{setEntryError('');try{await add(entry.title.trim(),entry.date,entry.startTime,entry.endTime);setEntry(null);}catch(error){setEntryError((error as Error).message);}});}}>
+          <p className="task-entry-date"><CalendarDays size={14}/><time>{entry?.date??'未安排日期'}</time></p><Field label="事项名称"><input autoFocus aria-label="新事项名称" placeholder="输入事项名称" value={entry?.title??''} disabled={pending} onChange={event=>setEntry(value=>value?{...value,title:event.target.value}:value)} onKeyDown={event=>{if(event.key==='Enter'&&(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229))event.preventDefault();}}/></Field>
+          {entry?.date&&<div className="form-columns"><Field label="开始时间"><TemporalInput label="新事项开始时间" disabled={pending} zone={zone} value={entry.startTime??''} onChange={value=>setEntry(current=>current?{...current,startTime:value}:current)}/></Field><Field label="结束时间"><TemporalInput label="新事项结束时间" disabled={pending} zone={zone} value={entry.endTime??''} onChange={value=>setEntry(current=>current?{...current,endTime:value}:current)}/></Field></div>}
+          <footer className="modal-footer"><FieldFeedback message={entryError}/><button type="submit" className="button primary" disabled={pending||!entry?.title.trim()}>创建</button></footer>
         </form>
       </Modal>
       <ContextCard point={context?.point??null} onClose={()=>setContext(null)}><button className="menu-item" onClick={()=>{const date=context?.date??today(zone);setContext(null);void run(async()=>{const plan=await api<{documentId:string}>('ensureDaily',{date});await refresh();navigate({kind:'node',id:plan.documentId});});}}>打开当天计划</button>{onRemove&&<button className="menu-item danger" onClick={()=>{setContext(null);onRemove();}}>删除日历</button>}</ContextCard>

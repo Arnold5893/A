@@ -3,6 +3,8 @@
 export const isMac =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || '');
 
+export const REPLACE_SHORTCUT=isMac?'Mod+Alt+F':'Mod+H';
+
 export const MOD_LABEL = isMac ? '⌘' : 'Ctrl';
 
 export type Combo = { key: string; mod: boolean; shift: boolean; alt: boolean };
@@ -67,6 +69,7 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
     items: [
       { keys: 'Mod+K', label: '搜索文档' },
       { keys: 'Mod+F', label: '页内查找' },
+      { keys: REPLACE_SHORTCUT, label: '替换当前文档正文' },
       { keys: 'Mod+N', label: '新建文档' },
       { keys: 'Mod+Shift+N', label: '新建文件夹' },
       { keys: 'Mod+,', label: '打开设置' },
@@ -80,8 +83,8 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
     items: [
       {
         keys: 'Mod+1',
-        alts: ['Mod+2', 'Mod+3', 'Mod+4', 'Mod+5'],
-        label: '按顺序切换侧栏入口（Today / 日历 / 总记录 …）',
+        alts: ['Mod+2', 'Mod+3', 'Mod+4'],
+        label: '按顺序切换侧栏入口（默认：Today / 日历 / 总记录 / 数据面板）',
       },
 
     ],
@@ -90,7 +93,6 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
     name: '当前打开的内容',
     items: [
       { keys: 'F2', label: '重命名' },
-      { keys: 'Delete', label: '删除到回收站' },
       {
         keys: '[',
         alts: ['Mod+ArrowLeft', 'Alt+ArrowLeft'],
@@ -106,8 +108,8 @@ export const SHORTCUT_GROUPS: { name: string; items: ShortcutInfo[] }[] = [
   {
     name: '日历',
     items: [
-      { keys: '[', alts: ['Mod+ArrowLeft', 'Alt+ArrowLeft'], label: '上一个月' },
-      { keys: ']', alts: ['Mod+ArrowRight', 'Alt+ArrowRight'], label: '下一个月' },
+      { keys: '[', alts: ['Mod+ArrowLeft', 'Alt+ArrowLeft'], label: '上一个时段（月／周／日）' },
+      { keys: ']', alts: ['Mod+ArrowRight', 'Alt+ArrowRight'], label: '下一个时段（月／周／日）' },
       { keys: 'T', label: '回到今天' },
       { keys: 'M', label: '月视图' },
       { keys: 'W', label: '周视图' },

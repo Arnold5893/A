@@ -44,7 +44,8 @@ test('分钟标记、标签避让、并行分栏、局部聚合与分钟拖动',
     const resizeHandle=column.locator(`.time-label[data-task-id="${ids.parallelA}"] .time-duration-handle`),handle=(await resizeHandle.boundingBox())!;
     await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);await page.mouse.down();await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2+6,{steps:3});await page.mouse.up();
     await expect.poll(async()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{scheduledEnd:string}}>('task',{id})).data.scheduledEnd,ids.parallelA)).toBe('2026-12-04T11:32:00.000Z');
-    await column.locator(`.time-label[data-task-id="${ids.shortA}"]`).click();await expect(page.getByRole('dialog',{name:'事项详情'})).toBeVisible();
+    // The gesture intentionally suppresses clicks for 100ms to avoid opening after a resize.
+    await page.waitForTimeout(120);await column.locator(`.time-label[data-task-id="${ids.shortA}"]`).click();await expect(page.getByRole('dialog',{name:'事项详情'})).toBeVisible();
     await expect(page.getByLabel('开始时间',{exact:true})).toHaveValue('20:06');await expect(page.getByLabel('结束时间',{exact:true})).toHaveAttribute('step','60');await page.getByLabel('结束时间',{exact:true}).fill('20:08');await page.getByLabel('事项标题',{exact:true}).click();
     await expect.poll(async()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{scheduledEnd:string}}>('task',{id})).data.scheduledEnd,ids.shortA)).toBe('2026-12-04T12:08:00.000Z');await page.getByLabel('关闭事项详情',{exact:true}).click();
     const box=(await column.boundingBox())!;await page.mouse.dblclick(box.x+box.width-9,box.y+1190*3);

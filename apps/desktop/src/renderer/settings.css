@@ -2,7 +2,7 @@
 .settings-modal>.modal-head{flex:none;height:56px;margin:0;padding:0 20px 0 24px;border-bottom:1px solid var(--line)}
 .settings-modal>.modal-head h2{font-size:16px;font-weight:600}
 .settings-modal .settings-layout{flex:1;min-height:0;display:grid;grid-template-columns:260px minmax(0,1fr);height:auto;gap:0}
-.settings-modal .settings-navigation{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:0;padding:20px 16px;background:var(--surface);border-right:1px solid var(--line);border-radius:0}
+.settings-modal .settings-navigation{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:0;padding:20px 16px;background:var(--floating-surface);border-right:1px solid var(--line);border-radius:0}
 .settings-modal .settings-search{display:flex;align-items:center;gap:10px;min-width:0;flex:none;border:1px solid var(--line);border-radius:7px;padding:0 12px;height:42px;background:var(--surface);color:var(--muted)}
 .settings-modal .settings-search:focus-within{outline:1px solid var(--accent);outline-offset:1px}
 .settings-modal .settings-search input{width:100%;min-width:0;height:100%;margin:0;padding:0;border:0;background:transparent;font-size:14px;color:var(--ink);outline:none!important}
