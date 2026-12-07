@@ -191,4 +191,4 @@ Email OTP 或链接需要邮件投递，但可以使用 SMTP 提交或邮件服�
 
 暂不自动加入：多人共同编辑同一本地库、个人整库多设备同步、端到端加密、公开匿名评论、多地区高可用。这些是独立规格，不能用“本地优先”一词替代设计和验收。
 
-官方资料详细核验与登录能力版本说明见 [LOCAL_FIRST_PRIMARY_SOURCES.md](LOCAL_FIRST_PRIMARY_SOURCES.md)。此前 [V1_RELEASE_READINESS.md](V1_RELEASE_READINESS.md) 的联网权威架构是旧方案评估，本建议在用户新目标下调整了方向；当前 ADR-001 仍描述已实现系统，实施迁移后才应正式替代。
+官方资料详细核验与登录能力版本说明见 [LOCAL_FIRST_PRIMARY_SOURCES.md](LOCAL_FIRST_PRIMARY_SOURCES.md)。此前的联网权威架构是旧方案评估，本建议在用户新目标下调整了方向；当前 ADR-001 仍描述已实现系统，实施迁移后才应正式替代。

@@ -23,4 +23,4 @@
 - 本机 Worker 导入 MD/TXT/DOCX、幂等保存、逐文件状态、编码重试；MD/CSV/JSON 导出。
 - Electron 安全边界、本机草稿、PostgreSQL 迁移、Docker 部署配置、自动化测试与 Windows NSIS 打包。
 
-实际验证结果和未验证边界见 docs/VERIFICATION.md，不将版本记录等同于全部验收通过。
+版本记录不代表全部验收通过。
