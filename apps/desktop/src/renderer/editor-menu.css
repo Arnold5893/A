@@ -15,8 +15,9 @@
 .prose-editor h5{font-size:17px;line-height:1.6;font-weight:600;margin:16px 0 7px}.prose-editor h6{font-size:15px;line-height:1.6;font-weight:600;margin:14px 0 6px}
 
 .editor-context-menu.menu .menu-item:hover,.editor-context-menu.menu .menu-item.selected{background:var(--theme-line,#e6e6e6)}
-.editor-shell .prose-editor blockquote{position:relative;border:0;margin:12px 0;padding:0 0 0 24px;background:transparent;border-radius:0}
-.editor-shell .prose-editor blockquote::before{content:'>';position:absolute;left:0;top:0;color:var(--theme-muted,#888);font-family:Consolas,monospace;font-size:18px;line-height:inherit}
+.editor-shell .prose-editor blockquote{position:relative;border:0;margin:12px 0;padding:2px 0 2px 18px;background:transparent;border-radius:0}
+.editor-shell .prose-editor blockquote::before{content:'';position:absolute;left:0;top:2px;bottom:2px;width:3px;border-radius:2px;background:color-mix(in srgb,var(--theme-ink,#343c45) 18%,transparent)}
 .editor-shell .prose-editor blockquote>p{margin:0;min-height:29px}.blockquote-menu-icon{width:18px;font-family:Consolas,monospace;font-size:18px;color:var(--theme-muted,#888)}
 
 .editor-shell .prose-editor blockquote>:first-child{margin-top:0}
+.editor-shell .prose-editor blockquote>:last-child{margin-bottom:0}
