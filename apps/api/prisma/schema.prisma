@@ -82,6 +82,7 @@ model Document {
   nodeId String @id
   node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   content Json
+  reportPending Boolean @default(false)
   schemaVersion Int @default(1)
   version Int @default(1)
   includeHabits Boolean @default(false)

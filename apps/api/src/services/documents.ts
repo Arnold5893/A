@@ -134,6 +134,7 @@ export async function saveDocument(ownerId: string, id: string, content: unknown
     const previousIds=new Set((await tx.documentTask.findMany({where:{documentId:id},select:{taskId:true}})).map(r=>r.taskId));
     const previousHabitRefs=await tx.documentTask.findMany({where:{documentId:id,task:{habitId:{not:null}}},select:{taskId:true}});
     await syncReferences(tx, ownerId, id, clean);
+    await tx.document.updateMany({ where: { nodeId: id, reportPending: true }, data: { reportPending: false } });
     const currentRefs=new Set((await tx.documentTask.findMany({where:{documentId:id},select:{taskId:true}})).map(ref=>ref.taskId));
     if(plan){
       const converted=new Set<string>();const scanConverted=(n:EditorNode)=>{if(n.type==='taskList'&&Array.isArray(n.attrs?.convertedTaskIds))for(const id of n.attrs.convertedTaskIds)converted.add(String(id));n.content?.forEach(scanConverted);};scanConverted(clean);

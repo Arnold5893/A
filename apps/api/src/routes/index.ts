@@ -9,6 +9,7 @@ import { createNode, duplicateDocument, getDocument, moveNode, saveDocument, tra
 import { createTask, updateTask, deleteTask, changeTime, manualDuration, referenceTask, undoTaskMutation, restoreTask } from '../services/tasks.js';
 import { queryTasks, ownedTask, toDTO, canReadRecords, recordTask } from '../services/scope.js';
 import { share, comments, addComment, changeComment } from '../services/sharing.js';
+import { ensureReports, markReportRead } from '../services/reports.js';
 import { importDocument } from '../services/import-document.js';
 import { analytics } from '../services/analytics.js';
 import { convertGroup } from '../services/convert-group.js';
@@ -50,7 +51,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('GET', '/bootstrap', async ({ownerId}) => {
     const settings = await initialize(ownerId); await repairPlanCompatibility(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
     const [nodes, habits, fields, grants] = await Promise.all([
-      db.node.findMany({ where: { ownerId }, include: { folder: true }, orderBy: { position: 'asc' } }),
+      db.node.findMany({ where: { ownerId }, include: { folder: true, document: { select: { reportPending: true } } }, orderBy: { position: 'asc' } }),
       db.habitDefinition.findMany({ where: { ownerId, deletedAt: null }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] }),
       db.customField.findMany({ where: { ownerId, archivedAt: null } }), db.shareGrant.findMany({ where: { viewerId: ownerId, revokedAt: null } })
     ]);
@@ -58,7 +59,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const maintenance=await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:'habit-maintenance'}}});const hiddenId=(maintenance?.settings as {documentId?:string}|undefined)?.documentId;
     const planDates=new Map((await db.dailyPlanIndex.findMany({where:{ownerId},select:{documentId:true,recordDate:true}})).map(index=>[index.documentId,index.recordDate]));
     const connections=new Map((await readConnectionTree(ownerId)).map(node=>[node.id,node.connections]));
-    return { user, settings, nodes:nodes.filter(n=>n.id!==hiddenId).map(node=>({...node,planDate:planDates.get(node.id)??null,connections:connections.get(node.id)})), habits, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
+    return { user, settings, nodes:nodes.filter(n=>n.id!==hiddenId).map(({document,...node})=>({...node,planDate:planDates.get(node.id)??null,connections:connections.get(node.id),reportPending:document?.reportPending??false})), habits, fields, sharedWithMe: owners.map(u=>({ownerId:u.id,name:u.name})) };
   });
   route('GET','/tree', async ({ownerId,query}) => { const active = await activeNodeIds(db,ownerId); return db.node.findMany({ where: { ownerId, parentId: query.parentId ?? null, id: { in: [...active] } }, include: { folder: true }, orderBy: { position: 'asc' }, take: 200 }); });
   route('POST','/nodes', ({ownerId,body}) => createNode(ownerId,z.object({kind:z.enum(['folder','document']),parentId:uuid.nullable().optional(),title:z.string().max(500).optional()}).strict().parse(body)));
@@ -71,6 +72,8 @@ export async function registerRoutes(app: FastifyInstance) {
   route('GET','/documents/:id/preview',async ({ownerId,params})=>{const node=await ownedNode(db,ownerId,params.id);const doc=await getDocument(ownerId,params.id);const names=new Map(doc.tasks.map(t=>[t.id,t.title]));const lines:string[]=[];const visit=(n:EditorNode)=>{if(n.type==='text')lines.push(n.text??'');if(n.type==='taskReference')lines.push('☐ '+(names.get(String(n.attrs?.taskId))??''));n.content?.forEach(visit);};visit(doc.content as unknown as EditorNode);return {text:lines.join('\n').slice(0,700),planDate:doc.planDate,createdAt:node.createdAt};});
   route('GET','/documents/:id',async ({ownerId,params})=>{ await transact(ownerId,tx=>ensureHabitsIn(tx,ownerId,uuid.parse(params.id))); return getDocument(ownerId,params.id); });
   route('PUT','/documents/:id/content',({ownerId,params,body})=>{ const input=z.object({content:z.unknown(),schemaVersion:z.literal(1),expectedVersion:z.number().int().positive(),clientMutationId:uuid,deletedTaskIds:z.array(uuid).max(500).optional()}).strict().parse(body);return saveDocument(ownerId,uuid.parse(params.id),input.content,input.expectedVersion,input.clientMutationId,input.deletedTaskIds); });
+  route('POST','/reports/ensure',({ownerId})=>ensureReports(ownerId));
+  route('POST','/documents/:id/read',({ownerId,params})=>markReportRead(ownerId,uuid.parse(params.id)));
   route('PATCH','/documents/:id/settings',({ownerId,params,body})=>documentSettings(ownerId,uuid.parse(params.id),z.object({defaultGroupId:uuid.optional(),includeHabits:z.boolean().optional(),calendarDefault:z.boolean().optional(),recordsDefault:z.boolean().optional(),groups:z.array(z.object({id:uuid,calendarEnabled:z.boolean().optional(),recordsEnabled:z.boolean().optional()})).optional()}).strict().parse(body)));
   route('POST','/documents/:id/duplicate',({ownerId,params})=>duplicateDocument(ownerId,uuid.parse(params.id)));
   route('POST','/documents/:id/reference-task',({ownerId,params,body})=>referenceTask(ownerId,uuid.parse(params.id),z.object({taskId:uuid,groupId:uuid,expectedDocumentVersion:z.number().int()}).strict().parse(body)));

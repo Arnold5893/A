@@ -763,3 +763,7 @@
 .today-reminder-close{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:4px;background:transparent;color:var(--faint);cursor:pointer}
 .today-reminder-close:hover{background:var(--hover);color:var(--ink)}
 @media(max-width:1100px){.today-reminders{padding:12px 24px 0}}
+.tree-unread{width:7px;height:7px;border-radius:50%;background:var(--danger);display:inline-block;margin-left:6px;flex:0 0 auto}
+
+.gallery-card,.folder-list-item{position:relative}
+.card-unread{position:absolute;top:10px;right:10px;margin:0}

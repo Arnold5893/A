@@ -5,7 +5,7 @@ export const recordDate = z.string().refine(v => { try { return dateOnly(v) === 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export interface EditorNode { type: string; attrs?: Record<string, Json>; text?: string; marks?: { type: string; attrs?: Record<string, Json> }[]; content?: EditorNode[] }
 export interface NodeConnections {calendar:boolean;records:boolean;calendarOverride:boolean|null;recordsOverride:boolean|null}
-export interface TreeNode { createdAt?:string;planDate?:string|null; connections?:NodeConnections; id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
+export interface TreeNode { createdAt?:string;planDate?:string|null;reportPending?:boolean; connections?:NodeConnections; id: string; parentId: string | null; kind: string; title: string; position: number; deletedAt: string | null; folder?: { view: string; prefixMode?:'none'|'date'|'custom'|'date-custom';prefixText?:string } | null }
 export interface TimeEntryDTO { id: string; durationSeconds: number | null; rawText: string | null; note: string; startedAt: string | null; endedAt: string | null }
 export interface TaskDTO {
   undoToken?: string; dailyDocumentId?: string | null; originalDate?: string | null; calendarOverride?: boolean | null; recordsOverride?: boolean | null;
@@ -62,7 +62,7 @@ export const operations = {
   nodeConnections:['PATCH','/nodes/:id/connections'],
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
-  documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
+  documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], ensureReports: ['POST', '/reports/ensure'], markReportRead: ['POST', '/documents/:id/read'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
   folderSettings: ['PATCH', '/folders/:id/settings'],
   permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'],
   habitMaintenance: ['POST','/habits/maintenance-document'],
