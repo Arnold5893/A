@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Plugin } from '@tiptap/pm/state';
+import { markdownTaskTransaction } from './markdown-task';
 import type { EditorNode } from '../../../../../../packages/contracts/index.js';
 export const NativeTaskList=TaskList.extend({addAttributes(){return {...this.parent?.(),convertedTaskIds:{default:null,rendered:false}};}});
 export const NativeTaskItem=TaskItem.configure({nested:true});
@@ -18,6 +19,7 @@ export const TodoIdentity=Extension.create({name:'planBoundaries',onCreate(){thi
  for(const pos of [...positions].sort((a,b)=>b-a))tr.insert(pos,state.schema.nodes.paragraph.create());
  return tr.setMeta('addToHistory',false);
 }})];}});
+export const MarkdownTaskList=Extension.create({name:'markdownTaskList',addProseMirrorPlugins(){return[new Plugin({appendTransaction:(transactions,_old,state)=>transactions.some(tr=>tr.docChanged)?markdownTaskTransaction(state):null})];}});
 export function sameTodoBody(a:EditorNode,b:EditorNode):boolean{
  const shape=(node:EditorNode):unknown=>({type:node.type,text:node.text,marks:node.marks,attrs:Object.fromEntries(Object.entries(node.attrs??{}).filter(([key,value])=>!['nodeId'].includes(key)&&value!==null).sort(([a],[b])=>a.localeCompare(b))),content:node.content?.map(shape)});
  return JSON.stringify(shape(a))===JSON.stringify(shape(b));

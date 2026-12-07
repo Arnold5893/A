@@ -35,7 +35,7 @@
 .month-task.is-full .month-task-title{align-items:flex-start;flex-wrap:wrap;column-gap:6px}
 .month-task.is-full .month-task-title>span:not(.month-habit-label){white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;flex:1}
 .month-task.is-full .month-task-title>time{font-size:12px}
-.calendar-day-preview{position:fixed;z-index:38;width:360px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);display:flex;flex-direction:column;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);box-shadow:0 6px 28px #00000016;overflow:hidden;font-size:13px}
+.calendar-day-preview{position:fixed;z-index:38;width:360px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);display:flex;flex-direction:column;border:1px solid var(--line);border-radius:9px;background:var(--floating-surface);color:var(--ink);box-shadow:0 6px 28px #00000016;overflow:hidden;font-size:13px}
 .calendar-day-preview>header{display:flex;align-items:center;gap:8px;padding:10px 12px;flex:none;border-bottom:1px solid var(--line-soft)}
 .calendar-day-preview>header strong{font-size:15px;font-weight:600;flex:1}
 .calendar-day-preview>header small{font-size:11px;color:var(--muted)}

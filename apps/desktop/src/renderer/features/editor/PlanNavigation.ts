@@ -1,4 +1,5 @@
 import { Extension, type Editor } from '@tiptap/core';
+import { insertPlanTask } from './PlanHistory';
 import { NodeSelection } from '@tiptap/pm/state';
 
 const isPlanNode=(name:string)=>name==='recordGroup'||name==='taskReference';
@@ -17,7 +18,7 @@ function focusPlan(editor:Editor,direction:1|-1):boolean{
  if(!(dom instanceof HTMLElement))return false;
  const inputs=dom.querySelectorAll<HTMLTextAreaElement>('textarea.task-title,.plan-draft textarea');
  const input=direction===1?inputs[0]:inputs[inputs.length-1];
- if(!input)return false;
+ if(!input){const group=doc.nodeAt(position);if(group?.type.name==='recordGroup'&&!group.childCount){insertPlanTask(editor,String(group.attrs.groupId));return true;}return false;}
  input.focus({preventScroll:true});
  const caret=direction===1?0:input.value.length;input.setSelectionRange(caret,caret);
  return true;

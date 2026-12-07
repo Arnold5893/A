@@ -16,13 +16,13 @@ import { convertGroup } from '../services/convert-group.js';
 import { createField, updateField } from '../services/fields.js';
 import { permanentlyDeleteNode } from '../services/trash.js';
 import { ensureHabitMaintenance } from '../services/habit-maintenance.js';
-import { updateConnections,readConnectionTree } from '../services/connections.js';
+import { readConnectionTree } from '../services/connections.js';
 import { repairPlanCompatibility } from '../services/plan-compatibility.js';
 import { resolveToday } from '../services/today.js';
 import { listTimeSlots, listWeekSlots, upsertTimeSlot, bulkTimeSlots, deleteTimeSlot } from '../services/track.js';
 import { recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
 const uuid = z.string().uuid();
-const listQuery = z.object({ start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
+const listQuery = z.object({ fullReflection:z.enum(['true','false']).transform(v=>v==='true').optional(),start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
 type Context = { ownerId: string; params: Record<string, string>; query: Record<string, string | undefined>; body: unknown; request: FastifyRequest };
 type Handler = (c: Context) => Promise<unknown>;
 export async function registerRoutes(app: FastifyInstance) {
@@ -63,7 +63,6 @@ export async function registerRoutes(app: FastifyInstance) {
   });
   route('GET','/tree', async ({ownerId,query}) => { const active = await activeNodeIds(db,ownerId); return db.node.findMany({ where: { ownerId, parentId: query.parentId ?? null, id: { in: [...active] } }, include: { folder: true }, orderBy: { position: 'asc' }, take: 200 }); });
   route('POST','/nodes', ({ownerId,body}) => createNode(ownerId,z.object({kind:z.enum(['folder','document']),parentId:uuid.nullable().optional(),title:z.string().max(500).optional()}).strict().parse(body)));
-  route('PATCH','/nodes/:id/connections',({ownerId,params,body})=>updateConnections(ownerId,uuid.parse(params.id),z.object({calendar:z.boolean().nullable().optional(),records:z.boolean().nullable().optional()}).strict().parse(body)));
   route('PATCH','/nodes/:id',({ownerId,params,body})=>moveNode(ownerId,uuid.parse(params.id),z.object({title:z.string().max(500).optional(),parentId:uuid.nullable().optional(),position:z.number().finite().optional(),planDate:recordDate.optional()}).strict().parse(body)));
   route('DELETE','/nodes/:id',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id)));
   route('POST','/nodes/:id/restore',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id),true));
@@ -141,7 +140,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('POST','/record-tasks/:id/comments',({ownerId,params,body})=>addComment(ownerId,params.id,body));
   route('PATCH','/comments/:id',({ownerId,params,body})=>changeComment(ownerId,params.id,z.object({body:z.string()}).parse(body).body));
   route('DELETE','/comments/:id',({ownerId,params})=>changeComment(ownerId,params.id));
-  route('GET','/analytics',({ownerId,query})=>{const input=z.object({scope:z.enum(['records','connected']).default('records'),start:recordDate,end:recordDate}).parse(query);return analytics(ownerId,input.scope,input.start,input.end);});
+  route('GET','/analytics',({ownerId,query})=>{const input=z.object({scope:z.literal('records').optional(),start:recordDate,end:recordDate}).parse(query);return analytics(ownerId,input.start,input.end);});
   route('GET','/time-slots',({ownerId,query})=>listTimeSlots(ownerId,z.object({date:recordDate}).strict().parse(query).date));
   route('GET','/time-slots/week',({ownerId,query})=>{const input=z.object({start:recordDate,end:recordDate}).strict().parse(query);return listWeekSlots(ownerId,input.start,input.end);});
   route('PUT','/time-slots',({ownerId,body})=>upsertTimeSlot(ownerId,z.object({

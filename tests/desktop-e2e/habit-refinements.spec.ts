@@ -30,7 +30,7 @@ test('移除重复标题提示，删除习惯保留历史，截断标题仍可�
     await page.screenshot({path:resolve('.local/habit-delete-preview.png')});await confirm.getByRole('button',{name:'取消',exact:true}).click();await expect(confirm).toHaveCount(0);await expect(row).toBeVisible();
     await more.click();await page.getByRole('button',{name:'删除习惯',exact:true}).click();await confirm.getByRole('button',{name:'删除',exact:true}).click();await expect(confirm).toHaveCount(0);await expect(row).toHaveCount(0);
     const kept=await page.evaluate(async id=>(await window.aDesktop!.request<{data:import('../../packages/contracts/index.js').TaskDTO}>('task',{id})).data,data.taskId);expect(kept.completed).toBe(true);expect(kept.actualSeconds).toBe(600);expect(kept.entries?.[0].note).toBe('保留历史用时');
-    await page.getByRole('dialog',{name:'习惯',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();await page.reload();await expect(page.getByLabel('文档标题')).toBeVisible();await page.locator(`[data-node-id="${data.folderId}"] .tree-label`).click();
+    await page.getByRole('dialog',{name:'习惯',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();await page.reload();await expect(page.getByLabel('文档标题')).toBeVisible();await page.locator(`[data-node-id="${data.folderId}"] .tree-label`).click({button:'right'});await page.getByRole('button',{name:'打开文件夹总览',exact:true}).click();
     const short=page.locator('.gallery-info strong').filter({hasText:'短标题'});await short.hover();await page.waitForTimeout(450);await expect(page.getByRole('tooltip')).toHaveCount(0);
     const long=page.locator('.gallery-info strong').filter({hasText:data.longTitle});await long.hover();await expect(page.getByRole('tooltip')).toHaveText(data.longTitle);
   }finally{await app.close();}

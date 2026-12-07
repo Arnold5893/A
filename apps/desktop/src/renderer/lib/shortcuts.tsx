@@ -40,7 +40,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 function hasOpenDialog(): boolean {
-  return !!document.querySelector('[role="dialog"][data-state="open"]');
+  return !!document.querySelector('[role="dialog"]:not([aria-hidden="true"])');
 }
 
 /* ───────────────────────── Hook ───────────────────────── */
@@ -49,7 +49,7 @@ export type ShortcutHandler = ((event: KeyboardEvent) => void) | null | undefine
 
 /**
  * 绑定一个「组合键 → 动作」表。
- * - 输入框 / 编辑器里只放行带 Mod 的组合；方向键、退格、回车永不放行
+ * - 输入框内放行应用的 Mod 组合及 F1/Escape；编辑移动和删除仍交给输入框
  * - 弹窗打开时只放行 Escape 和 F1
  */
 export function useShortcuts(bindings: Record<string, ShortcutHandler>, enabled = true) {
@@ -66,18 +66,21 @@ export function useShortcuts(bindings: Record<string, ShortcutHandler>, enabled 
         if (!handler) continue;
         const combo = parseCombo(spec);
         if (!matches(event, combo)) continue;
-        if (typing && (!combo.mod || isTypingSensitive(combo.key))) return;
         const escape = combo.key === 'Escape';
         const help = combo.key === 'F1';
-        if (hasOpenDialog() && !escape && !help) return;
+        if (typing && !escape && !help && (!combo.mod || isTypingSensitive(combo.key))) return;
+        if(escape&&document.querySelector('.find-bar'))return;
+        if(hasOpenDialog()&&!help&&(!escape||document.querySelector('[role="dialog"][data-state="open"]')))return;
         event.preventDefault();
         event.stopPropagation();
         handler(event);
         return;
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const capture=(event:KeyboardEvent)=>{if(event.key!=='Escape')onKey(event);};
+    const bubble=(event:KeyboardEvent)=>{if(event.key==='Escape')onKey(event);};
+    window.addEventListener('keydown',capture,true);window.addEventListener('keydown',bubble);
+    return()=>{window.removeEventListener('keydown',capture,true);window.removeEventListener('keydown',bubble);};
   }, [enabled]);
 }
 

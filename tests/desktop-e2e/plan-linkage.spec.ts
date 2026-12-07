@@ -11,10 +11,10 @@ test('每日计划框、正文隔离、输入法与改期撤销',async()=>{
  try{
   const page=await app.firstWindow();await openEmailLogin(page);await page.getByLabel('邮箱',{exact:true}).fill(email);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();
   await expect(page.locator('.record-group')).toHaveCount(1);
-  const before=await page.locator('.task-reference').count();const draft=page.getByLabel('新事项标题').last();
-  await draft.fill('中文候选');await draft.dispatchEvent('keydown',{key:'Enter',isComposing:true});await expect(page.locator('.task-reference')).toHaveCount(before);
+  const before=await page.locator('.task-reference').count();await page.getByLabel('事项名称').last().press('Enter');const draft=page.locator('.task-reference textarea:focus');
+  await draft.fill('中文候选');await draft.dispatchEvent('keydown',{key:'Enter',isComposing:true});await expect(page.locator('.task-reference')).toHaveCount(before+1);
   await draft.press('Shift+Enter');await draft.pressSequentially('第二行');await expect(draft).toHaveValue('中文候选\n第二行');await draft.press('Enter');
-  await expect(page.locator('.task-reference')).toHaveCount(before+1);
+  await expect(page.locator('.task-reference')).toHaveCount(before+2);
   await expect(page.getByLabel('新事项标题').filter({visible:true}).last()).toBeVisible();
   await page.getByLabel('新事项标题').last().press('Enter');await expect(page.getByLabel('文档正文')).toBeFocused();
   await page.keyboard.type('正文待办不入记录');await page.keyboard.press('Control+s');await expect(page.getByText('已保存',{exact:true})).toBeVisible();
@@ -30,7 +30,7 @@ test('每日计划框、正文隔离、输入法与改期撤销',async()=>{
   });expect(ids.target).toBeTruthy();
   await page.evaluate(async({token})=>{await window.aDesktop!.request('undoTaskMutation',{id:token});},ids);
   await page.reload();await expect(page.locator('.task-reference')).toHaveCount(before+1);
-  await expect(page.getByLabel('新事项标题')).toHaveCount(1);
+  await expect(page.getByLabel('新事项标题')).toHaveCount(0);
   const habitTitle=await page.getByLabel('事项名称').first().inputValue();
   await page.getByLabel('事项名称').first().fill('仅当天修改的习惯');await page.getByLabel('事项名称').first().press('Tab');
   await expect.poll(()=>page.evaluate(async()=>{const boot=(await window.aDesktop!.request<{data:import('../../packages/contracts/index.js').BootstrapDTO}>('bootstrap')).data;return boot.habits.map(h=>h.title);})).toContain(habitTitle);

@@ -31,7 +31,7 @@ test('每日计划与普通文档均支持图片，粘贴拖入、撤销、保�
       await page.keyboard.press('Control+z');await expect.poll(async()=>Math.round((await images.first().boundingBox())!.width)).toBe(40);
       await page.keyboard.press('Control+y');await expect.poll(async()=>Math.round((await images.first().boundingBox())!.width)).toBe(200);
     };
-    await expect(page.getByRole('button',{name:'插入图片',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'插入图片',exact:true})).toHaveCount(0);
     await page.getByLabel('选择图片').setInputFiles({name:'每日图片.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
     await expect(images).toHaveCount(1); await resize(); await save();
     await page.reload(); await expect(images).toHaveCount(1);

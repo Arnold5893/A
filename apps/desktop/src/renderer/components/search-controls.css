@@ -1,0 +1,15 @@
+.global-search input,.toolbar-search input,.reference-picker>input,.settings-search input{outline:none!important;box-shadow:none!important}
+.global-search input:focus-visible,.toolbar-search input:focus-visible,.settings-search input:focus-visible{outline:none!important}
+.global-search{padding:5px 8px 11px;border-bottom:1px solid var(--theme-line-soft,#eee);gap:9px}
+.global-search input{min-width:0;width:100%;border:0!important;background:transparent;font-size:15px;padding:3px 0}
+.toolbar-search-slot.open .toolbar-search:focus-within{border-color:var(--theme-muted,#aaa);box-shadow:0 0 0 2px var(--theme-hover,#f7f7f7)}
+.canvas>.find-bar{position:sticky;top:0;right:auto;z-index:45;display:flex;flex-direction:column;align-items:stretch;gap:6px;max-width:1080px;width:100%;margin:0 auto 16px;padding:12px 0 6px;border:0;border-radius:0;box-shadow:none;background:var(--bg);color:var(--ink)}
+.find-row{width:100%;display:flex;align-items:center;gap:6px;min-width:0}.find-input-wrap{display:flex;align-items:center;gap:8px;flex:1;min-width:0;height:32px;border:1px solid var(--theme-line,#e5e5e5);border-radius:6px;padding:0 8px;background:var(--theme-surface,#fff)}
+.find-input-wrap>svg{color:var(--theme-muted,#888);flex:none}.find-input-wrap:focus-within{border-color:var(--theme-muted,#aaa)}
+.find-bar .find-input-wrap>input{width:100%;min-width:0;flex:1;height:28px;padding:3px 0;border:0;border-radius:0;background:transparent;box-shadow:none;outline:none;font-size:13px;color:var(--ink)}
+.find-bar .find-count{min-width:44px;flex:none;font-size:12px;text-align:right;color:var(--muted)}
+.find-actions{display:flex;align-items:center;gap:2px;flex:none}.find-bar .find-actions>.icon-button{width:26px;height:28px;border-radius:5px}.find-bar .find-actions>.icon-button:disabled{opacity:.35}
+.canvas:has(>.find-bar)>.document-page{padding-top:14px}
+::highlight(page-find-current){background-color:transparent;color:inherit;text-decoration:underline;text-decoration-color:var(--theme-muted,#888);text-decoration-thickness:1px}
+[data-page-find-active]{background-color:transparent!important;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:600px){.find-row{gap:3px}.find-actions{gap:0}}

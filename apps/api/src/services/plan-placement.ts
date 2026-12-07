@@ -44,7 +44,7 @@ export async function attachPlacement(tx: Tx, ownerId: string, documentId: strin
   await syncReferences(tx, ownerId, documentId, content);
   await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
 }
-export async function relocateIn(tx: Tx, ownerId: string, task: { id: string; recordDate: string | null; dailyDocumentId: string | null; calendarOverride: boolean | null; recordsOverride: boolean | null }, date: string | null) {
+export async function relocateIn(tx: Tx, ownerId: string, task: { id: string; recordDate: string | null; dailyDocumentId: string | null; calendarOverride?: boolean | null; recordsOverride?: boolean | null }, date: string | null) {
   if (date === task.recordDate) return null;
   const placement = await placementOf(tx, task);
   const calendar = !!await tx.task.findFirst({ where: { AND: [{ id: task.id }, await scopeWhere(tx, ownerId, 'calendar')] } });
@@ -55,7 +55,7 @@ export async function relocateIn(tx: Tx, ownerId: string, task: { id: string; re
     documentId = (await ensureDailyIn(tx, ownerId, date, undefined, true, false)).documentId;
     await attachPlacement(tx, ownerId, documentId, task.id, placement);
   }
-  await tx.task.update({ where: { id: task.id }, data: { dailyDocumentId: documentId, calendarOverride: task.calendarOverride ?? calendar, recordsOverride: task.recordsOverride ?? records } });
+  await tx.task.update({ where: { id: task.id }, data: { dailyDocumentId: documentId, calendarOverride: null, recordsOverride: null,...(date===null?{directCalendar:calendar,directRecords:records}:{}) } });
   return documentId;
 }
 export async function changePlanDateIn(tx: Tx, ownerId: string, documentId: string, date: string) {

@@ -1,108 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
-import { bridge } from '../lib/api';
+import {useEffect,useRef,useState} from 'react';
+import {ArrowDown,ArrowUp,Replace,ReplaceAll,Search,X} from 'lucide-react';
+import {IconButton} from './ui';
+import {activeDocumentEditor,documentTextMatches,replaceDocumentText} from '../features/editor/document-search';
+import {pageMatches,showPageMatches,clearPageMatches,type PageMatch} from './page-search';
+import {displayCombo,REPLACE_SHORTCUT} from '../lib/shortcut-keys';
+import './search-controls.css';
 
-/**
- * 页内查找（Ctrl+F）。
- * 走 Electron 的 webContents.findInPage，高亮和滚动都由 Chromium 负责，
- * 关掉时用 stopFindInPage('clearSelection') 清掉高亮。
- */
-export function FindBar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const timer = useRef<number | undefined>(undefined);
-  const [text, setText] = useState('');
-  const [result, setResult] = useState({ matches: 0, active: 0 });
-
-  // 打开时聚焦并全选，方便直接覆盖上一次的关键词
-  useEffect(() => {
-    if (!open) return;
-    const el = input.current;
-    if (el) {
-      el.focus();
-      el.select();
-    }
-  }, [open]);
-
-  // 关闭时清空高亮与状态
-  useEffect(() => {
-    if (open) return;
-    window.clearTimeout(timer.current);
-    setText('');
-    setResult({ matches: 0, active: 0 });
-    void bridge().findStop();
-  }, [open]);
-
-  // Esc 优先关查找条，别让全局快捷键先吃掉
-  useEffect(() => {
-    if (!open) return;
-    const handler = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [open, onClose]);
-
-  const run = (value: string, forward: boolean, findNext: boolean) => {
-    if (!value) {
-      void bridge().findStop();
-      setResult({ matches: 0, active: 0 });
-      return;
-    }
-    void bridge()
-      .find({ text: value, forward, findNext })
-      .then(setResult)
-      .catch(() => setResult({ matches: 0, active: 0 }));
-  };
-
-  const change = (value: string) => {
-    setText(value);
-    window.clearTimeout(timer.current);
-    // 稍作防抖：连续输入时不必每个字符都触发一次查找
-    timer.current = window.setTimeout(() => run(value, true, false), 120);
-  };
-
-  if (!open) return null;
-
-  const label = !text ? '' : result.matches ? `${result.active}/${result.matches}` : '无结果';
-
-  return (
-    <div className="find-bar" role="search">
-      <input
-        ref={input}
-        value={text}
-        placeholder="在页面中查找"
-        aria-label="在页面中查找"
-        onChange={(event) => change(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            run(text, !event.shiftKey, true);
-          }
-        }}
-      />
-      <span className="find-count">{label}</span>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="上一个匹配"
-        onClick={() => run(text, false, true)}
-      >
-        <ChevronUp size={16} />
-      </button>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="下一个匹配"
-        onClick={() => run(text, true, true)}
-      >
-        <ChevronDown size={16} />
-      </button>
-      <button type="button" className="icon-button" aria-label="关闭查找" onClick={onClose}>
-        <X size={16} />
-      </button>
-    </div>
-  );
+export function FindBar({open,replaceOpen,onReplaceOpenChange,onClose,focusKey=0}:{focusKey?:number;open:boolean;replaceOpen:boolean;onReplaceOpenChange:(open:boolean)=>void;onClose:()=>void}){
+ const input=useRef<HTMLInputElement>(null),[text,setText]=useState(''),[replacement,setReplacement]=useState(''),[items,setItems]=useState<PageMatch[]>([]),[index,setIndex]=useState(0);
+ const textRef=useRef(text),indexRef=useRef(index),itemsRef=useRef(items);textRef.current=text;indexRef.current=index;itemsRef.current=items;
+ const refresh=()=>{const root=document.querySelector<HTMLElement>('.canvas');const next=root?pageMatches(root,textRef.current):[];const active=Math.min(indexRef.current,Math.max(0,next.length-1));itemsRef.current=next;setItems(next);setIndex(active);showPageMatches(next,active);};
+ useEffect(()=>{if(open){input.current?.focus();input.current?.select();}},[open,replaceOpen,focusKey]);
+ useEffect(()=>{
+  if(!open){setText('');setItems([]);setIndex(0);clearPageMatches();return;}
+  let timer=window.setTimeout(refresh,120);const schedule=()=>{clearTimeout(timer);timer=window.setTimeout(refresh,80);};
+  const observer=new MutationObserver(changes=>{if(changes.some(change=>!(change.target instanceof Element?change.target:change.target.parentElement)?.closest('[data-page-find-ignore]')))schedule();});
+  const root=document.querySelector('.canvas');if(root)observer.observe(root,{subtree:true,childList:true,characterData:true});
+  document.addEventListener('input',schedule);window.addEventListener('a:search-editor',schedule);
+  return()=>{clearTimeout(timer);observer.disconnect();document.removeEventListener('input',schedule);window.removeEventListener('a:search-editor',schedule);clearPageMatches();};
+ },[open,text]);
+ useEffect(()=>{if(!open)return;const close=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!document.querySelector('[role="dialog"][data-state="open"]')){event.preventDefault();event.stopPropagation();onClose();}};window.addEventListener('keydown',close,true);return()=>window.removeEventListener('keydown',close,true);},[open,onClose]);
+ const navigate=(step:number)=>{const matches=itemsRef.current;if(!matches.length)return;const active=(indexRef.current+step+matches.length)%matches.length;indexRef.current=active;setIndex(active);showPageMatches(matches,active);matches[active].element.scrollIntoView({block:'center',inline:'nearest'});};
+ const replace=(all:boolean)=>{const editor=activeDocumentEditor();if(!editor)return;const selected=items[index]?.replacement;if(!all&&!selected)return;replaceDocumentText(editor,text,replacement,all?undefined:selected);window.setTimeout(refresh,0);};
+ if(!open)return null;
+ const editor=activeDocumentEditor(),replaceable=editor?documentTextMatches(editor.state.doc,text).length:0;
+ return <div className="find-bar" role="search" aria-label="页面查找与替换" data-page-find-ignore="">
+  <div className="find-row"><div className="find-input-wrap"><Search size={16}/><input ref={input} aria-label="在页面中查找" placeholder="查找…" value={text} onChange={event=>{setText(event.target.value);setIndex(0);}} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();navigate(event.shiftKey?-1:1);}}}/><span className="find-count" aria-live="polite">{items.length?index+1:0} / {items.length}</span></div><div className="find-actions"><IconButton label="上一个匹配" disabled={!items.length} onClick={()=>navigate(-1)}><ArrowUp size={17}/></IconButton><IconButton label="下一个匹配" disabled={!items.length} onClick={()=>navigate(1)}><ArrowDown size={17}/></IconButton><IconButton label={`显示替换 (${displayCombo(REPLACE_SHORTCUT)})`} active={replaceOpen} aria-expanded={replaceOpen} onClick={()=>onReplaceOpenChange(!replaceOpen)}><Replace size={17}/></IconButton><IconButton label="关闭查找" onClick={onClose}><X size={17}/></IconButton></div></div>
+  {replaceOpen&&<div className="find-row replace-row"><div className="find-input-wrap"><input aria-label="替换为" placeholder={editor?'替换正文…':'当前页面没有可替换的文档正文'} value={replacement} disabled={!editor} onChange={event=>setReplacement(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();replace(false);}}}/></div><div className="find-actions"><IconButton label="替换当前正文匹配" disabled={!items[index]?.replacement||!editor} onClick={()=>replace(false)}><Replace size={17}/></IconButton><IconButton label={`替换全部正文匹配 (${replaceable})`} disabled={!replaceable||!editor} onClick={()=>replace(true)}><ReplaceAll size={17}/></IconButton></div></div>}
+ </div>;
 }

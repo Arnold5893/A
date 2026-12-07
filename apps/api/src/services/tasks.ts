@@ -61,7 +61,7 @@ export async function updateTask(ownerId: string, id: string, raw: unknown) {
     const dateChanged=patch.recordDate!==undefined&&patch.recordDate!==original.recordDate;
     const placementChanged=dateChanged||!!targetGroupId;
     const mutationId=placementChanged?(clientMutationId??randomUUID()):null;
-    const before=placementChanged?{requestHash,recordDate:original.recordDate,scheduledStart:original.scheduledStart?.toISOString()??null,scheduledEnd:original.scheduledEnd?.toISOString()??null,dailyDocumentId:original.dailyDocumentId,calendarOverride:original.calendarOverride,recordsOverride:original.recordsOverride,placement:await placementOf(tx,original)}:null;
+    const before=placementChanged?{requestHash,directCalendar:original.directCalendar,directRecords:original.directRecords,recordDate:original.recordDate,scheduledStart:original.scheduledStart?.toISOString()??null,scheduledEnd:original.scheduledEnd?.toISOString()??null,dailyDocumentId:original.dailyDocumentId,calendarOverride:original.calendarOverride,recordsOverride:original.recordsOverride,placement:await placementOf(tx,original)}:null;
     const targetExisted=dateChanged&&patch.recordDate?await tx.dailyPlanIndex.findUnique({where:{ownerId_recordDate:{ownerId,recordDate:patch.recordDate}}}):null;
     if(dateChanged){
       if(patch.recordDate===null){patch.scheduledStart=null;patch.scheduledEnd=null;}
@@ -131,11 +131,11 @@ export async function undoTaskMutation(ownerId:string,token:string){
   if(mutation.undone)return toDTO(tx,await ownedTask(tx,ownerId,mutation.taskId));
   const task=await ownedTask(tx,ownerId,mutation.taskId);
   if(task.version!==mutation.resultVersion)fail('VERSION_CONFLICT','事项已有后续编辑，请刷新后处理，未覆盖其他修改',409);
-  const snapshot=mutation.snapshot as unknown as {recordDate:string|null;scheduledStart:string|null;scheduledEnd:string|null;dailyDocumentId:string|null;calendarOverride:boolean|null;recordsOverride:boolean|null;placement:Placement|null;createdTarget?:{documentId:string;version:number;nodeUpdatedAt:string}|null};
+  const snapshot=mutation.snapshot as unknown as {directCalendar?:boolean;directRecords?:boolean;recordDate:string|null;scheduledStart:string|null;scheduledEnd:string|null;dailyDocumentId:string|null;calendarOverride:boolean|null;recordsOverride:boolean|null;placement:Placement|null;createdTarget?:{documentId:string;version:number;nodeUpdatedAt:string}|null};
   if(task.dailyDocumentId)await detachPlacement(tx,ownerId,task.id,task.dailyDocumentId);
   if(snapshot.dailyDocumentId)await attachPlacement(tx,ownerId,snapshot.dailyDocumentId,task.id,snapshot.placement,true);
   const {placement:_,createdTarget,...stored}=snapshot;void _;const {requestHash:__,...patch}=stored as typeof stored&{requestHash?:string};void __;
-  await tx.task.update({where:{id:task.id},data:{...patch,version:{increment:1}}});
+  await tx.task.update({where:{id:task.id},data:{...patch,calendarOverride:null,recordsOverride:null,version:{increment:1}}});
   if(createdTarget){
     const doc=await tx.document.findUnique({where:{nodeId:createdTarget.documentId},include:{node:true,references:true}});
     let hasBody=false;if(doc)walk(doc.content as unknown as EditorNode,n=>{if(n.type==='text'&&n.text?.trim()||!['doc','paragraph','recordGroup'].includes(n.type))hasBody=true;});

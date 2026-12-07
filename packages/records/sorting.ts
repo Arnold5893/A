@@ -1,5 +1,15 @@
 import type { FieldDTO } from '../contracts/index.js';
 
+export const chronologicalSorting=()=>[{id:'recordDate',desc:false}];
+export function resolveRecordSorting(sorting:{id:string;desc:boolean}[]|undefined,rowOrder:readonly string[]=[]){
+ return sorting?.length?sorting:rowOrder.length?[]:chronologicalSorting();
+}
+/** Reordering a filtered subset must preserve the positions of rows outside it. */
+export function mergeRecordRowOrder(existing:readonly string[],before:readonly string[],after:readonly string[]){
+ const visible=new Set(before),base=[...new Set([...existing,...before])];let index=0;
+ return base.map(id=>visible.has(id)?after[index++]:id);
+}
+
 export type PropertyKind='text'|'number'|'date'|'duration'|'percent'|'checkbox'|'select'|'multi'|'tags'|'url'|'relation';
 export interface RecordProperty {kind:PropertyKind;label:string;options?:string[]}
 const builtins:Record<string,RecordProperty>={

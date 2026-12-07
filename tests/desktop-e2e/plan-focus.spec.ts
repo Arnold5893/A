@@ -63,9 +63,7 @@ for(const fixture of ['fresh','mixed'] as const)test(`直接点击计划文字�
   const frame=page.locator('.record-group').first();await expect(frame).toHaveCSS('outline-style','none');await expect(frame).toHaveCSS('box-shadow','none');
   await frame.click({button:'right',position:{x:4,y:4}});await expect(page.getByLabel('计划框边框颜色')).toHaveCount(0);await expect(page.getByLabel('边框 HEX')).toHaveCount(0);await page.keyboard.press('Escape');
   await expect(page.locator('.habit-repeat[title]')).toHaveCount(0);
-  const existingBox=page.locator('.plan-task-row input[type=checkbox]').first();const blankBox=page.locator('.plan-draft input[type=checkbox]').last();
-  expect(Math.abs((await existingBox.boundingBox())!.x-(await blankBox.boundingBox())!.x)).toBeLessThan(1);
-  const draft=page.getByLabel('新事项标题').last();await draft.click();await expect(draft).toBeFocused();
+  await expect(page.getByLabel('新事项标题')).toHaveCount(0);await expect(page.getByLabel('空白事项')).toHaveCount(0);
   if(fixture==='fresh'){
    const body=page.locator('.prose-editor > p').last();await body.click();await page.keyboard.type('框后正文');
    await page.getByLabel('拖动计划框',{exact:true}).dragTo(body,{targetPosition:{x:80,y:20}});

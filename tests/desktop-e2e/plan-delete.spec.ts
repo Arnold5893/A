@@ -37,7 +37,7 @@ test('计划事项键盘删除、习惯灰底与多视图恢复',async()=>{
   await expect(page.getByLabel('事项名称').first()).toHaveValue('恢复文字');await expect(page.locator('.task-reference').first().getByRole('checkbox')).toBeChecked();
   const checkbox=page.locator(`[data-task-id="${habitId}"] input[type=checkbox]`);await checkbox.focus();await checkbox.press('Delete');await expect(page.locator('.task-reference')).toHaveCount(2);await page.keyboard.press('Control+z');await expect(page.locator('.task-reference')).toHaveCount(3);
   await expect.poll(()=>visibleIn('records',habitId!)).toBe(true);
-  const draft=page.getByLabel('新事项标题').last();await draft.fill('普通可删除');await draft.press('Enter');await expect(page.locator('.task-reference')).toHaveCount(4);
+  await page.getByLabel('事项名称').last().press('Enter');const draft=page.getByLabel('新事项标题').last();await draft.fill('普通可删除');await draft.press('Tab');await expect(page.getByLabel('事项名称')).toHaveCount(4);
   const normalId=await page.getByLabel('事项名称').evaluateAll((els:HTMLTextAreaElement[])=>els.find(el=>el.value==='普通可删除')!.closest<HTMLElement>('[data-task-id]')!.dataset.taskId!);
   const normal=page.locator(`[data-task-id="${normalId}"]`);await expect(normal).not.toHaveClass(/is-habit/);const title=normal.getByLabel('事项名称');await title.fill('');await title.press('Backspace');await expect(normal).toHaveCount(0);await expect.poll(()=>visibleIn('records',normalId)).toBe(false);
   await page.keyboard.press('Control+z');await expect(page.locator(`[data-task-id="${normalId}"]`)).toBeVisible();

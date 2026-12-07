@@ -7,21 +7,21 @@ export const bridge=()=>{if(!window.aDesktop)throw new Error('请通过 A 桌面
 export class ApiError extends Error {}
 const documentFlushers=new Map<string,()=>Promise<void>>();
 export function registerDocumentFlusher(id:string,flush:()=>Promise<void>){documentFlushers.set(id,flush);return()=>{documentFlushers.delete(id);};}
-export async function api<T>(operation:Operation,input:Record<string,unknown>={}):Promise<T>{if(operation==='nodeConnections')for(const flush of documentFlushers.values())await flush();const response=await bridge().request<{data:T}>(operation,input);return response.data;}
+export async function api<T>(operation:Operation,input:Record<string,unknown>={}):Promise<T>{const response=await bridge().request<{data:T}>(operation,input);return response.data;}
 export async function openCreatedNode(node:TreeNode,navigate:(route:Route)=>void){
  const [bootstrap,document]=await Promise.all([api<BootstrapDTO>('bootstrap'),node.kind==='document'?api<import('../../../../../packages/contracts/index.js').DocumentDTO>('document',{id:node.id}):Promise.resolve(null)]);
  if(document)queryClient.setQueryData(['document',node.id],document);
  queryClient.setQueryData(['bootstrap'],bootstrap);
  navigate({kind:'node',id:node.id});
 }
-export async function listApi<T>(operation:Operation,input:Record<string,unknown>={}):Promise<{data:T[];meta:{nextCursor:string|null}}>{return bridge().request(operation,input);}
+export async function listApi<T>(operation:Operation,input:Record<string,unknown>={}):Promise<{data:T[];meta:{nextCursor:string|null;totalCount?:number}}>{return bridge().request(operation,input);}
 export async function allTasks(operation:'calendar'|'records'|'sharedRecords',input:Record<string,unknown>={}){const tasks:TaskDTO[]=[];let cursor:string|null=null;do{const page: {data:TaskDTO[];meta:{nextCursor:string|null}}=await listApi<TaskDTO>(operation,{...input,limit:200,...(cursor?{cursor}:{})});tasks.push(...page.data);cursor=page.meta.nextCursor;}while(cursor);cacheTasks(tasks);return tasks;}
-export function cacheTasks(tasks:TaskDTO[]){for(const task of tasks){const current=queryClient.getQueryData<TaskDTO>(['task',task.id]);if(!current||task.version>=current.version)queryClient.setQueryData(['task',task.id],task);}}
+export function cacheTasks(tasks:TaskDTO[]){for(const task of tasks){const current=queryClient.getQueryData<TaskDTO>(['task',task.id]);if(!current||task.version>=current.version)queryClient.setQueryData(['task',task.id],task.reflectionComplete===false&&current?.reflectionComplete!==false&&current?.version===task.version?{...task,reflection:current.reflection,reflectionComplete:current.reflectionComplete}:task);}}
 export function invalidate(){void queryClient.invalidateQueries({predicate:q=>q.queryKey[0]!=='task'});}
 const taskWrites=new Map<string,Promise<unknown>>();
 export async function patchTask(task:TaskDTO,patch:Record<string,unknown>){
  if(patch.title!==undefined&&typeof patch.title==='string'&&!patch.title.trim()){return queryClient.getQueryData<TaskDTO>(['task',task.id])??task;}
- if(patch.recordDate===null&&task.dailyDocumentId){if(!window.confirm('清除日期会将事项移出每日计划，保留原有连接；可在总记录或日历未安排日期中访问。是否继续？'))return task;patch={...patch,confirmClearDate:true};}
+ if(patch.recordDate===null&&task.dailyDocumentId){if(!window.confirm('清除日期会将事项移出每日计划，已有记录会保留；之后可在总记录中查看或重新设置日期。是否继续？'))return task;patch={...patch,confirmClearDate:true};}
  const previous=taskWrites.get(task.id)??Promise.resolve();
  const operation=previous.catch(()=>{}).then(async()=>{
    if(patch.recordDate!==undefined||patch.scheduledStart!==undefined||patch.targetDocumentId!==undefined)for(const flush of documentFlushers.values())await flush();

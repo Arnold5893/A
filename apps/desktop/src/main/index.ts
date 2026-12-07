@@ -17,7 +17,7 @@ async function exportFile(format:'json'|'md'|'csv',documentId?:string){
   let value:string;
   if(format==='json')value=JSON.stringify((await transport.request('export')as{data:unknown}).data,null,2);
   else if(format==='md'){const doc=(await transport.request('document',{id:uuid.parse(documentId)})as{data:{content:EditorNode;tasks:TaskDTO[]}}).data;value=documentMarkdown(await expandExportViews(doc.content),new Map(doc.tasks.map(t=>[t.id,t])));}
-  else {const rows:TaskDTO[]=[];let cursor:string|undefined;do{const result=await transport.request('records',{limit:200,cursor})as{data:TaskDTO[];meta:{nextCursor:string|null}};rows.push(...result.data);cursor=result.meta.nextCursor??undefined;}while(cursor);const cell=(v:unknown)=>`"${String(v??'').replace(/"/g,'""')}"`;const safe=(v:string)=>/^[=+@\-\t\r]/.test(v)?`'${v}`:v;value='\ufeff'+[['日期','事项','计划分钟','实际分钟','完成','进度','标签','反思'],...rows.map(t=>[t.recordDate,safe(t.title),t.estimatedMinutes,t.hasRecordedTime?t.actualSeconds/60:'',t.completed?'是':'否',t.progressPercent,safe(t.tags.map(t=>t.name).join(', ')),safe(t.reflection??'')])].map(row=>row.map(cell).join(',')).join('\r\n');}
+  else {const rows:TaskDTO[]=[];let cursor:string|undefined;do{const result=await transport.request('records',{limit:200,cursor,fullReflection:true})as{data:TaskDTO[];meta:{nextCursor:string|null}};rows.push(...result.data);cursor=result.meta.nextCursor??undefined;}while(cursor);const cell=(v:unknown)=>`"${String(v??'').replace(/"/g,'""')}"`;const safe=(v:string)=>/^[=+@\-\t\r]/.test(v)?`'${v}`:v;value='\ufeff'+[['日期','事项','计划分钟','实际分钟','完成','进度','标签','反思'],...rows.map(t=>[t.recordDate,safe(t.title),t.estimatedMinutes,t.hasRecordedTime?t.actualSeconds/60:'',t.completed?'是':'否',t.progressPercent,safe(t.tags.map(t=>t.name).join(', ')),safe(t.reflection??'')])].map(row=>row.map(cell).join(',')).join('\r\n');}
   const result=await dialog.showSaveDialog(window!,{defaultPath:`A.${format}`,filters:[{name:format.toUpperCase(),extensions:[format]}]});if(result.canceled||!result.filePath)return false;await writeFile(result.filePath,value,'utf8');return true;
 }
 function registerIPC(){
@@ -41,20 +41,6 @@ function registerIPC(){
       case'imports.cancel':return imports.cancel();
       case'exportFile':{const value=z.object({format:z.enum(['json','md','csv']),documentId:uuid.optional()}).parse(input);return exportFile(value.format,value.documentId);}
       case'editClipboard':{const action=z.enum(['copy','cut','paste','pastePlain']).parse(input);window.webContents[action==='pastePlain'?'pasteAndMatchStyle':action]();return;}
-      case'find':{
-        const value=z.object({text:z.string().max(200),forward:z.boolean().default(true),findNext:z.boolean().default(false)}).parse(input);
-        const wc=window!.webContents;
-        if(!value.text){wc.stopFindInPage('clearSelection');return{matches:0,active:0};}
-        return await new Promise<{matches:number;active:number}>(resolve=>{
-          const onFound=(_event:unknown,result:Electron.FoundInPageResult)=>{
-            wc.removeListener('found-in-page',onFound as never);
-            resolve({matches:result.matches,active:result.activeMatchOrdinal});
-          };
-          wc.on('found-in-page',onFound as never);
-          wc.findInPage(value.text,{forward:value.forward,findNext:value.findNext});
-        });
-      }
-      case'findStop':window?.webContents.stopFindInPage('clearSelection');return;
       default:throw new Error('不允许的调用');
     }
   });

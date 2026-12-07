@@ -61,10 +61,8 @@ export async function repairPlanCompatibility(ownerId:string){
   for(const task of orphans){
    if(!task.title.trim()){warnings.push({taskId:task.id,reason:'空标题历史事项，保留待修复'});continue;}
    const {documentId}=await ensureDailyIn(tx,ownerId,task.recordDate!,undefined,true,false);
-   const calendar=!!await tx.task.findFirst({where:{AND:[{id:task.id},await scopeWhere(tx,ownerId,'calendar')]}});
-   const records=!!await tx.task.findFirst({where:{AND:[{id:task.id},await scopeWhere(tx,ownerId,'records')]}});
    await attachPlacement(tx,ownerId,documentId,task.id);
-   await tx.task.update({where:{id:task.id},data:{dailyDocumentId:documentId,calendarOverride:task.calendarOverride??calendar,recordsOverride:task.recordsOverride??records}});
+   await tx.task.update({where:{id:task.id},data:{dailyDocumentId:documentId,calendarOverride:null,recordsOverride:null}});
   }
   const blank=await tx.task.findMany({where:{ownerId,deletedAt:null,title:''},include:{entries:true,references:true}});
   for(const task of blank){if(warnings.some(w=>w.taskId===task.id))continue;const comments=await tx.comment.count({where:{ownerId,taskId:task.id}});warnings.push({taskId:task.id,reason:task.entries.length||task.completed||task.reflection||task.habitId||task.recordDate||comments||task.references.length?'空标题事项仍有关联或有效数据，保留待修复':'无标题历史草稿，已保留供核对'});}
