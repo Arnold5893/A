@@ -9,7 +9,7 @@ export async function expandExportViews(content:EditorNode):Promise<EditorNode>{
  const tasks=async(operation:'calendar'|'records')=>{
   if(snapshots.has(operation))return snapshots.get(operation)!;
   const rows:TaskDTO[]=[];let cursor:string|undefined;
-  do{const response=await transport.request(operation,{limit:200,cursor}) as {data:TaskDTO[];meta:{nextCursor:string|null}};rows.push(...response.data);cursor=response.meta.nextCursor??undefined;}while(cursor);
+  do{const response=await transport.request(operation,{limit:200,cursor,fullReflection:true}) as {data:TaskDTO[];meta:{nextCursor:string|null}};rows.push(...response.data);cursor=response.meta.nextCursor??undefined;}while(cursor);
   snapshots.set(operation,rows);return rows;
  };
  const expand=async(node:EditorNode):Promise<EditorNode>=>{

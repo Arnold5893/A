@@ -48,7 +48,7 @@ test('分钟标记、标签避让、并行分栏、局部聚合与分钟拖动',
     await expect(page.getByLabel('开始时间',{exact:true})).toHaveValue('20:06');await expect(page.getByLabel('结束时间',{exact:true})).toHaveAttribute('step','60');await page.getByLabel('结束时间',{exact:true}).fill('20:08');await page.getByLabel('事项标题',{exact:true}).click();
     await expect.poll(async()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{scheduledEnd:string}}>('task',{id})).data.scheduledEnd,ids.shortA)).toBe('2026-12-04T12:08:00.000Z');await page.getByLabel('关闭事项详情',{exact:true}).click();
     const box=(await column.boundingBox())!;await page.mouse.dblclick(box.x+box.width-9,box.y+1190*3);
-    const create=page.getByRole('dialog',{name:'新建事项'});await expect(create).toBeVisible();await expect(page.getByLabel('新事项开始时间')).toHaveValue('19:50');await page.getByLabel('新事项名称').fill('分钟级新增');await page.getByLabel('新事项结束时间').fill('19:51');await create.getByRole('button',{name:'创建',exact:true}).click();await expect(create).toHaveCount(0);
+    const create=page.getByRole('dialog',{name:'新建事项'});await expect(create).toBeVisible();await expect(page.getByLabel('新事项开始时间',{exact:true})).toHaveValue('19:50');await page.getByLabel('新事项名称').fill('分钟级新增');await page.getByLabel('新事项结束时间',{exact:true}).fill('19:51');await create.getByRole('button',{name:'创建',exact:true}).click();await expect(create).toHaveCount(0);
     await expect(column.locator('.time-real-marker[data-start-minute="1190"][data-end-minute="1191"]')).toHaveCount(1);
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1050,800));
     await expect.poll(async()=>page.locator('.time-grid-columns').evaluate(el=>el.getBoundingClientRect().width)).toBeLessThan(800);

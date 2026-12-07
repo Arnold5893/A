@@ -6,18 +6,13 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { shiftDay, timestamp } from '../../../../packages/date/index.js';
 export const taskInclude = { entries: true, tags: { include: { tag: true } } } as const;
 export type TaskWithRelations = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
-export async function scopeWhere(tx: Tx, ownerId: string, target: 'calendar' | 'records' | 'connected'): Promise<Prisma.TaskWhereInput> {
+export async function scopeWhere(tx: Tx, ownerId: string, target: 'calendar' | 'records'): Promise<Prisma.TaskWhereInput> {
   const active = [...await activeNodeIds(tx, ownerId)];
-  const exceptions=await tx.documentTask.findMany({where:{documentId:{in:active},task:{ownerId,OR:[{calendarOverride:{not:null}},{recordsOverride:{not:null}}]}},include:{task:{select:{dailyDocumentId:true,calendarOverride:true,recordsOverride:true}},group:{select:{calendarEnabled:true,recordsEnabled:true}}}});
-  const membership = (kind:'calendar'|'records'): Prisma.TaskWhereInput => {
-    const override=kind==='calendar'?'calendarOverride':'recordsOverride';
-    const direct=kind==='calendar'?'directCalendar':'directRecords';
-    const group=kind==='calendar'?{calendarEnabled:true}:{recordsEnabled:true};
-    const independent=exceptions.filter(ref=>ref.documentId!==ref.task.dailyDocumentId&&(kind==='calendar'?ref.group.calendarEnabled:ref.group.recordsEnabled)).map(ref=>ref.taskId);
-    return {OR:[{[direct]:true},{AND:[{[override]:true},{OR:[{dailyDocumentId:null,recordDate:null},{dailyDocumentId:{in:active}}]}]},{id:{in:independent}},{AND:[{[override]:null},{references:{some:{documentId:{in:active},group}}}]}]};
-  };
-  return { ownerId, deletedAt: null, ...(target==='connected'?{OR:[membership('calendar'),membership('records')]}:membership(target)) };
+  const plans=(await tx.dailyPlanIndex.findMany({where:{ownerId,documentId:{in:active}},select:{documentId:true}})).map(plan=>plan.documentId);
+  const direct=target==='calendar'?'directCalendar':'directRecords';
+  return {ownerId,deletedAt:null,OR:[{[direct]:true},{references:{some:{documentId:{in:plans}}}}]};
 }
+
 export async function toDTO(tx: Tx, task: TaskWithRelations, shared = false): Promise<TaskDTO> {
   const label = task.linkedDocumentId ? await tx.node.findFirst({ where: { id: task.linkedDocumentId, ownerId: task.ownerId }, select: { title: true } }) : null;
   const actualSeconds = task.entries.reduce((sum, e) => sum + (e.durationSeconds ?? 0), 0);
@@ -39,7 +34,7 @@ export async function toDTO(tx: Tx, task: TaskWithRelations, shared = false): Pr
     id: task.id, title: task.title, recordDate: task.recordDate, scheduledStart: task.scheduledStart?.toISOString() ?? null, scheduledEnd: task.scheduledEnd?.toISOString() ?? null,
     estimatedMinutes: task.estimatedMinutes, estimatedRaw: task.estimatedRaw, completed: task.completed, progressPercent: task.progressPercent, actualSeconds,
     hasRecordedTime: task.entries.length > 0, unparsedTimeEntryCount: task.entries.filter(e => e.rawText !== null && e.durationSeconds === null).length, timeEntryCount: task.entries.length,
-    reflection: task.reflection, tags: task.tags.map(t => ({ id: t.tagId, name: t.tag.name })), habitId: task.habitId, linkedDocumentLabel: label?.title ?? null,
+    reflectionComplete:true,reflection: task.reflection, tags: task.tags.map(t => ({ id: t.tagId, name: t.tag.name })), habitId: task.habitId, linkedDocumentLabel: label?.title ?? null,
     customValues, version: task.version,
     ...(!shared ? { linkedDocumentId: task.linkedDocumentId, directCalendar: task.directCalendar, directRecords: task.directRecords } : {}),
     entries: task.entries.map(e => ({ id: e.id, durationSeconds: e.durationSeconds, rawText: e.rawText, note: e.note, startedAt: e.startedAt?.toISOString() ?? null, endedAt: e.endedAt?.toISOString() ?? null }))
@@ -61,7 +56,7 @@ export async function recordTask(tx: Tx, viewerId: string, taskId: string) {
   const member = await tx.task.findFirst({ where: { AND: [{ id: taskId }, await scopeWhere(tx, task.ownerId, 'records')] }, include: taskInclude });
   if (!member) fail('FORBIDDEN', '事项未纳入总记录', 403); return member;
 }
-export async function queryTasks(ownerId: string, target: 'calendar' | 'records', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
+export async function queryTasks(ownerId: string, target: 'calendar' | 'records', query: { start?: string; end?: string; cursor?: string; limit?: number; q?: string; completion?:'completed'|'pending'; hideHabits?: boolean;fullReflection?:boolean; sort?: string; direction?: 'asc'|'desc' }, viewerId = ownerId) {
   await canReadRecords(db, viewerId, ownerId);
   let dateFilter:Prisma.TaskWhereInput|undefined;
   if(query.start||query.end){
@@ -71,11 +66,11 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
       const start=query.start?new Date(timestamp(query.start,'00:00',owner.timezone)):undefined;
       const end=query.end?new Date(timestamp(shiftDay(query.end,1),'00:00',owner.timezone)):undefined;
       dateFilter={OR:[byRecord,{scheduledStart:{not:null,lt:end},scheduledEnd:{gt:start}}]};
-    }else dateFilter=byRecord;
+    }else dateFilter={recordDate:{gte:query.start,lte:query.end}};
   }
   const where: Prisma.TaskWhereInput = { AND: [await scopeWhere(db, ownerId, target),
     ...(dateFilter?[dateFilter]:[]),
-    ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[{completed:query.completion==='completed'}]:[])] };
+    ...(query.q ? [{ OR: [{ title: { contains: query.q, mode: 'insensitive' as const } }, { reflection: { contains: query.q, mode: 'insensitive' as const } }, { tags: { some: { tag: { name: { contains: query.q, mode: 'insensitive' as const } } } } }] }] : []), ...(query.hideHabits ? [{ habitId: null }] : []),...(query.completion?[query.completion==='completed'?{completed:true}:{OR:[{completed:false},{completed:null}]}]:[])] };
   const preference=target==='records'&&!query.sort?await db.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId:viewerId,contextKey:viewerId===ownerId?'records':`shared-${ownerId}`}}}):null;const manual=(preference?.settings as {rowOrder?:string[]}|undefined)?.rowOrder??[];
   const sort = query.sort ?? (target === 'records' ? manual.length?'__manual':'createdAt' : 'id'); const direction = query.direction ?? (sort==='__manual'?'asc':target === 'records' ? 'desc' : 'asc');
   const fields=await db.customField.findMany({where:{ownerId,archivedAt:null}});
@@ -83,7 +78,7 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
   const internal=['createdAt','id','__manual'].includes(sort);
   if(!property&&!internal)fail('BAD_SORT','排序属性不存在或已删除');
   let items:TaskWithRelations[];
-  if(['createdAt','id','recordDate','progressPercent','completed'].includes(sort))items=await db.task.findMany({where,include:taskInclude,orderBy:[{[sort]:['recordDate','progressPercent','completed'].includes(sort)?{sort:direction,nulls:'last'}:direction},...(sort!=='id'?[{id:'asc' as const}]:[])],take:(query.limit??50)+1,...(query.cursor?{cursor:{id:query.cursor},skip:1}:{})});
+  if(['createdAt','id','recordDate','progressPercent','completed'].includes(sort))items=await db.task.findMany({where,include:taskInclude,orderBy:[{[sort]:['recordDate','progressPercent','completed'].includes(sort)?{sort:direction,nulls:'last'}:direction},...(sort==='recordDate'?[{scheduledStart:{sort:direction,nulls:'last' as const}},{createdAt:direction}]:[]),...(sort!=='id'?[{id:'asc' as const}]:[])],take:(query.limit??50)+1,...(query.cursor?{cursor:{id:query.cursor},skip:1}:{})});
   else {
     // A single server-side comparator orders all matching IDs before pagination.
     // Only projected sort values are loaded here; full task DTOs are loaded for the selected page.
@@ -109,5 +104,5 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
     const selected=await db.task.findMany({where:{id:{in:ids}},include:taskInclude});items=ids.map(id=>selected.find(task=>task.id===id)!);
   }
   const more = items.length > (query.limit ?? 50); if (more) items.pop();
-  return { data: await Promise.all(items.map(t => toDTO(db, t, viewerId !== ownerId))), meta: { nextCursor: more ? items.at(-1)?.id : null, totalCount: await db.task.count({where}) } };
+  return { data: await Promise.all(items.map(async t=>{const dto=await toDTO(db,t,viewerId!==ownerId);if(!query.fullReflection&&dto.reflection&&(dto.reflection.includes('data:image/')||dto.reflection.length>100000)){dto.reflectionComplete=false;dto.reflection=dto.reflection.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g,'[图片]').slice(0,1000);}return dto;})), meta: { nextCursor: more ? items.at(-1)?.id : null, totalCount: await db.task.count({where}) } };
 }

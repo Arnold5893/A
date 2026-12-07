@@ -7,6 +7,13 @@ beforeAll(async()=>{const url=process.env.TEST_DATABASE_URL??'postgresql://dayli
 afterAll(async()=>{await (await database()).$disconnect();});
 async function seed(patches:Prisma.TaskUncheckedCreateInput[]){const db=await database(),prefix=randomUUID();const tasks=[];for(const patch of patches)tasks.push(await db.task.create({data:{title:String(tasks.length),...patch,ownerId,directRecords:true,reflection:prefix}}));return {prefix,tasks};}
 async function sorted(q:string,sort:string,direction:'asc'|'desc',limit=100,cursor?:string){const {queryTasks}=await import('../../apps/api/src/services/scope.js');return queryTasks(ownerId,'records',{q,sort,direction,limit,cursor});}
+it('日期筛选排除无日期及范围外记录，同日按开始时间排序，分页不漏项',async()=>{
+ const {prefix,tasks}=await seed([{ownerId,recordDate:'2026-12-07',scheduledStart:new Date('2026-12-07T12:00Z')},{ownerId,recordDate:'2026-12-07',scheduledStart:new Date('2026-12-07T10:00Z')},{ownerId,recordDate:'2026-12-07'},{ownerId,recordDate:null},{ownerId,recordDate:'2026-12-06'},{ownerId,recordDate:'2026-12-14'}]);
+ const {queryTasks}=await import('../../apps/api/src/services/scope.js');const query={q:prefix,start:'2026-12-07',end:'2026-12-13',sort:'recordDate',direction:'asc' as const,limit:2};
+ const first=await queryTasks(ownerId,'records',query);expect(first.meta.totalCount).toBe(3);expect(first.data.map(t=>t.id)).toEqual([tasks[1].id,tasks[0].id]);
+ const next=await queryTasks(ownerId,'records',{...query,cursor:first.meta.nextCursor!});expect(next.data.map(t=>t.id)).toEqual([tasks[2].id]);
+ expect((await sorted(prefix,'recordDate','asc')).meta.totalCount).toBe(6);
+});
 it.each(['asc','desc'] as const)('日期、数字、复选框正确排序且空值在后：%s',async direction=>{
  const {prefix,tasks}=await seed([{ownerId,recordDate:'2026-12-01',progressPercent:0,completed:false},{ownerId,recordDate:null,progressPercent:null,completed:null},{ownerId,recordDate:'2026-12-03',progressPercent:90,completed:true}]);
  const expected=direction==='asc'?[tasks[0].id,tasks[2].id,tasks[1].id]:[tasks[2].id,tasks[0].id,tasks[1].id];
@@ -28,4 +35,11 @@ it('自定义数字、单选、多选与引用按类型和名称排序，引用�
  const {prefix,tasks}=await seed([{ownerId,customValues:{[number.id]:10,[select.id]:'普通',[multi.id]:['普通'],[relation.id]:z.id}},{ownerId,customValues:{[number.id]:2,[select.id]:'紧急',[multi.id]:['紧急'],[relation.id]:a.id}},{ownerId}]);
  for(const field of [number,select,multi,relation])expect((await sorted(prefix,field.id,'asc')).data.map(task=>task.id)).toEqual([tasks[1].id,tasks[0].id,tasks[2].id]);
  await db.customField.update({where:{id:number.id},data:{archivedAt:new Date()}});await expect(sorted(prefix,number.id,'asc')).rejects.toThrow('排序属性不存在');
+});
+
+it('未完成包括未勾选及空状态，不遗漏历史和无日期事项',async()=>{
+ const {prefix,tasks}=await seed([{ownerId,recordDate:'2025-01-01',completed:false},{ownerId,recordDate:null,completed:null},{ownerId,recordDate:'2026-12-07',completed:true}]);
+ const {queryTasks}=await import('../../apps/api/src/services/scope.js');
+ expect((await queryTasks(ownerId,'records',{q:prefix,completion:'pending',sort:'recordDate',direction:'asc'})).data.map(t=>t.id)).toEqual([tasks[0].id,tasks[1].id]);
+ expect((await queryTasks(ownerId,'records',{q:prefix,completion:'completed'})).data.map(t=>t.id)).toEqual([tasks[2].id]);
 });

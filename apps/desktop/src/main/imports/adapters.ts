@@ -1,13 +1,9 @@
-import { unified } from 'unified';
-import remarkParse from 'remark-parse';
-import remarkGfm from 'remark-gfm';
+import {convertMarkdown as parseMarkdown} from '../../../../../packages/editor/parse-markdown.js';
 import mammoth from 'mammoth';
 import iconv from 'iconv-lite';
 import { unzipSync } from 'fflate';
 import { parseHTML } from 'linkedom';
 import { IMPORT_LIMITS, type EditorNode } from '../../../../../packages/contracts/index.js';
-import { isImageSource, isImageWidth } from '../../../../../packages/contracts/images.js';
-type Ast = { type: string; value?: string; depth?: number; checked?: boolean | null; ordered?: boolean; start?: number; url?: string; alt?: string; lang?: string; children?: Ast[] };
 const text = (value: string): EditorNode => ({ type: 'text', text: value });
 const paragraph = (value: string): EditorNode => ({ type: 'paragraph', ...(value ? { content: [text(value)] } : {}) });
 const safeHref = (href: string) => /^(https?:|mailto:)/i.test(href);
@@ -19,58 +15,7 @@ export function decodeText(buffer: Buffer, encoding?: string) {
   else { try { value = new TextDecoder(codec, { fatal: true }).decode(buffer); } catch { throw new Error('无法解码，请选择 UTF-8、UTF-16 LE/BE 或 GB18030 后重试'); } }
   return value.replace(/^\ufeff/, '');
 }
-export function convertMarkdown(value: string) {
-  const ast = unified().use(remarkParse).use(remarkGfm).parse(value) as Ast; const warnings: string[] = [];
-  const withHighlight=(node:EditorNode):EditorNode=>node.type==='text'?{...node,marks:[...(node.marks??[]).filter(mark=>mark.type!=='highlight'),{type:'highlight'}]}:{...node,...(node.content?{content:node.content.map(withHighlight)}:{})};
-  const children = (n: Ast):EditorNode[] => {
-    let highlighted=false;const result:EditorNode[]=[];
-    for(const child of n.children??[]){if(child.type==='html'&&/^\s*<mark>\s*$/.test(child.value??'')){highlighted=true;continue;}if(child.type==='html'&&/^\s*<\/mark>\s*$/.test(child.value??'')){highlighted=false;continue;}const converted=convert(child);result.push(...(highlighted?converted.map(withHighlight):converted));}
-    return result;
-  };
-  const mark = (n: Ast, type: string, attrs?: Record<string,string>) => children(n).map(c=>({...c, marks:[...(c.marks??[]),{type,...(attrs?{attrs}:{})}]}));
-  function convert(n: Ast): EditorNode[] {
-    switch(n.type) {
-      case 'root': return children(n);
-      case 'text': return n.value ? [text(n.value)] : [];
-      case 'paragraph': {
-        const result: EditorNode[] = []; let inline: EditorNode[] = [];
-        const flush = () => { if (inline.length) result.push({type:'paragraph',content:inline}); inline = []; };
-        for (const child of children(n)) { if (child.type === 'image') { flush(); result.push(child); } else inline.push(child); }
-        flush(); return result.length ? result : [paragraph('')];
-      }
-      case 'heading': return [{type:'heading',attrs:{level:Math.min(n.depth??1,6)},content:children(n)}];
-      case 'strong': return mark(n,'bold'); case 'emphasis': return mark(n,'italic'); case 'delete': return mark(n,'strike');
-      case 'inlineCode': return [{...text(n.value??''),marks:[{type:'code'}]}];
-      case 'code': return [{type:'codeBlock',attrs:{language:n.lang??null},content:n.value?[text(n.value)]:[]}];
-      case 'break': return [{type:'hardBreak'}]; case 'thematicBreak': return [{type:'horizontalRule'}];
-      case 'blockquote': {
-        const first=n.children?.[0],head=first?.type==='paragraph'?first.children?.[0]:undefined;
-        const match=head?.type==='text'?/^\[!callout\](?: ([^\n]*))?(?:\n|$)/.exec(head.value??''):null;
-        if(match){const remainder=head!.value!.slice(match[0].length);const inline=[...(remainder?[{...head!,value:remainder}]:[]),...(first?.children?.slice(1)??[])];const content=children({...n,children:[...(inline.length?[{...first!,children:inline}]:[]),...(n.children?.slice(1)??[])]});return [{type:'callout',attrs:{icon:match[1]?.slice(0,32)||'💡'},content:content.length?content:[paragraph('')]}];}
-        return [{type:'blockquote',content:children(n)}];
-      }
-      case 'list': {
-        const result: EditorNode[]=[]; let run: EditorNode | null=null;
-        for(const item of n.children??[]) { const type=item.checked!=null?'taskList':n.ordered?'orderedList':'bulletList'; if((run as EditorNode | null)?.type!==type){run={type,attrs:type==='orderedList'?{start:n.start??1}:undefined,content:[]};result.push(run);}run!.content!.push({type:type==='taskList'?'taskItem':'listItem',...(type==='taskList'?{attrs:{checked:item.checked??false}}:{}),content:children(item)}); } return result;
-      }
-      case 'link': if(safeHref(n.url??''))return mark(n,'link',{href:n.url!});warnings.push('相对或不安全链接保留文字，未迁移目标');return children(n);
-      case 'image': if(isImageSource(n.url))return [{type:'image',attrs:{src:n.url,alt:n.alt??''}}];warnings.push('外部或不支持的图片未导入，仅保留替代文字');return [text(n.alt||'图片未导入')];
-      case 'table': return [{type:'table',content:(n.children??[]).map((row,i)=>({type:'tableRow',content:(row.children??[]).map(cell=>({type:i===0?'tableHeader':'tableCell',content:[{type:'paragraph',content:children(cell)}]}))}))}];
-      case 'html': {
-        // Resized images export as HTML because Markdown has no standard width syntax.
-        if (/^\s*<img\s[^>]*>\s*$/i.test(n.value??'')) {
-          const {document}=parseHTML(n.value!);const image=document.querySelector('img');
-          const src=image?.getAttribute('src'),width=Number(image?.getAttribute('width'));
-          if(isImageSource(src))return [{type:'image',attrs:{src,alt:image?.getAttribute('alt')??'',...(isImageWidth(width)?{width}:{})}}];
-        }
-        warnings.push('HTML 按可见文字保留，不执行脚本');return n.value?[text(n.value)]:[];
-      }
-      case 'definition': warnings.push('引用链接定义保留为文字');return [paragraph(n.url??'')];
-      default: if(n.children)return children(n);if(n.value)return[text(n.value)];warnings.push(`未支持的对象：${n.type}`);return[];
-    }
-  }
-  const content=convert(ast);return {content:{type:'doc',content:content.length?content:[paragraph('')]} as EditorNode,warnings:[...new Set(warnings)]};
-}
+export function convertMarkdown(value:string){return parseMarkdown(value,html=>{const {document}=parseHTML(html),image=document.querySelector('img');return {src:image?.getAttribute('src')??null,alt:image?.getAttribute('alt')??'',width:Number(image?.getAttribute('width'))};});}
 export function checkDocx(buffer: Buffer) {
   // ZIP central-directory sizes are inspected before inflation, then verified by fflate.
   let total=0;let count=0;

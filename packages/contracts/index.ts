@@ -1,3 +1,4 @@
+import {DOCUMENT_MAX_BYTES} from './images.js';
 import { z } from 'zod';
 import { dateOnly } from '../date/index.js';
 export const id = z.string().uuid();
@@ -12,7 +13,7 @@ export interface TaskDTO {
   id: string; title: string; recordDate: string | null; scheduledStart: string | null; scheduledEnd: string | null;
   estimatedMinutes: number | null; estimatedRaw: string | null; completed: boolean | null; progressPercent: number | null;
   actualSeconds: number; hasRecordedTime: boolean; unparsedTimeEntryCount: number; timeEntryCount: number;
-  reflection: string | null; tags: { id: string; name: string }[]; habitId: string | null; linkedDocumentLabel: string | null;
+  reflectionComplete?:boolean; reflection: string | null; tags: { id: string; name: string }[]; habitId: string | null; linkedDocumentLabel: string | null;
   linkedDocumentId?: string | null; customValues: Record<string, Json>; version: number; directCalendar?: boolean; directRecords?: boolean; entries?: TimeEntryDTO[];
 }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
@@ -28,7 +29,7 @@ export const taskPatch = z.object({
   clientMutationId: id.optional(), confirmClearDate: z.boolean().optional(),
   expectedVersion: z.number().int().positive(), title: z.string().max(10000).optional(), recordDate: recordDate.nullable().optional(),
   completed: z.boolean().nullable().optional(), estimatedMinutes: z.number().nonnegative().nullable().optional(), estimatedRaw: z.string().max(200).nullable().optional(),
-  progressPercent: z.number().min(0).max(100).nullable().optional(), reflection: z.string().max(100000).nullable().optional(),
+  progressPercent: z.number().min(0).max(100).nullable().optional(), reflection: z.string().max(DOCUMENT_MAX_BYTES).refine(value=>new TextEncoder().encode(value).byteLength<=DOCUMENT_MAX_BYTES,'说明内容超过 10 MiB 限制').nullable().optional(),
   scheduledStart: z.iso.datetime().nullable().optional(), scheduledEnd: z.iso.datetime().nullable().optional(), linkedDocumentId: id.nullable().optional(),
   directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), tags: z.array(z.string().min(1).max(100)).max(50).optional(), customValues: z.record(z.string(), z.json()).optional()
 }).strict();
@@ -51,7 +52,6 @@ export interface Bridge {
 }
 export const operations = {
   restoreTask:['POST','/tasks/:id/restore'], undoTaskMutation:['POST','/task-mutations/:id/undo'],
-  nodeConnections:['PATCH','/nodes/:id/connections'],
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
   documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],

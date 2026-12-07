@@ -11,11 +11,9 @@ import { GroupTaskTable } from './GroupTaskTable';
 import { closeHistory } from '@tiptap/pm/history';
 import { Records } from '../views/Records';
 import { ContextCard, type CardPoint } from '../../components/ContextCard';
-import { formatInTimeZone } from 'date-fns-tz';
-import { timestamp } from '../../../../../../packages/date/index.js';
-import { LiveTextarea } from '../../components/LiveTextarea';
 import { movePlanCaret } from './plan-caret';
 import { planInputAction } from './plan-input';
+import { TaskNotes } from './TaskNotes';
 import { LiveInput } from '../../components/LiveInput';
 export const EditorContext=createContext<{
  deleteTask:(taskId:string)=>Promise<void>;
@@ -23,9 +21,7 @@ export const EditorContext=createContext<{
  unavailableTaskIds:string[];
  referenceTask:(groupId:string,taskId:string)=>Promise<void>;documentId:string;
  setDefaultGroup:(groupId:string)=>Promise<void>;
- groups:{id:string;calendarEnabled:boolean;recordsEnabled:boolean}[];
- setConnections:(groupId:string,calendar:boolean,records:boolean)=>Promise<void>;
-}>({save:async()=>{},setComposing:()=>{},newTask:()=>{},deleteTask:async()=>{},unavailableTaskIds:[],referenceTask:async()=>{},documentId:'',setDefaultGroup:async()=>{},groups:[],setConnections:async()=>{}});
+}>({save:async()=>{},setComposing:()=>{},newTask:()=>{},deleteTask:async()=>{},unavailableTaskIds:[],referenceTask:async()=>{},documentId:'',setDefaultGroup:async()=>{}});
 function exitGroup(editor:NodeViewProps['editor'],pos:number){
  const resolved=editor.state.doc.resolve(pos);let groupDepth=resolved.depth;
  while(groupDepth>0&&resolved.node(groupDepth).type.name!=='recordGroup')groupDepth--;
@@ -35,9 +31,10 @@ function exitGroup(editor:NodeViewProps['editor'],pos:number){
  chain.setTextSelection(after+1).focus().run();
 }
 function TaskView({node,getPos,editor}:NodeViewProps){
- const input=useRef<HTMLTextAreaElement>(null);const [menuPoint,setMenuPoint]=useState<CardPoint|null>(null);const [properties,setProperties]=useState(false);const deleting=useRef(false);const ctx=useContext(EditorContext);const {openTask,notify,bootstrap}=useApp();const {run}=useAction();
+ const input=useRef<HTMLTextAreaElement>(null);const [menuPoint,setMenuPoint]=useState<CardPoint|null>(null);const [properties,setProperties]=useState(false);const deleting=useRef(false);const ctx=useContext(EditorContext);const {openTask,notify}=useApp();const {run}=useAction();
  useEffect(()=>()=>ctx.setComposing(String(node.attrs.taskId),false),[node.attrs.taskId]);
  const {data:task}=useQuery({queryKey:['task',String(node.attrs.taskId)],queryFn:()=>api<TaskDTO>('task',{id:node.attrs.taskId}),enabled:typeof node.attrs.draftTitle!=='string'&&!ctx.unavailableTaskIds.includes(String(node.attrs.taskId))&&queryClient.getQueryData(['task',String(node.attrs.taskId)])!==null});
+ useEffect(()=>{if(properties&&task?.reflectionComplete===false)void queryClient.fetchQuery({queryKey:['task',String(node.attrs.taskId)],queryFn:()=>api<TaskDTO>('task',{id:node.attrs.taskId}),staleTime:0}).catch(error=>notify(error.message));},[properties,task?.reflectionComplete,task?.version]);
  const provisional=!task&&typeof node.attrs.draftTitle==='string';
  const active=useRef(false);const displayed=typeof node.attrs.draftTitle==='string'?node.attrs.draftTitle:task?.title??'';const [text,setText]=useState(displayed);useEffect(()=>{if(!active.current)setText(displayed);},[displayed]);
  useEffect(()=>{if(provisional&&node.attrs.draftTitle==='')input.current?.focus();},[]);
@@ -58,11 +55,12 @@ function TaskView({node,getPos,editor}:NodeViewProps){
 
  onKeyDown={e=>{if(movePlanCaret(editor,e))return;if(deleteKey(e,!title.trim()))return;const action=planInputAction(e.key,e.shiftKey,e.nativeEvent.isComposing||e.nativeEvent.keyCode===229,title,e.currentTarget.selectionStart===title.length);if(action==='next'){e.preventDefault();ctx.newTask(groupId,String(node.attrs.taskId));void ctx.save();}else if(action==='exit'&&typeof pos==='number'){e.preventDefault();exitGroup(editor,pos);}}}/>
  {task?.hasRecordedTime&&<span className="task-meta">{Math.round(task.actualSeconds/60)} 分钟</span>}{task?.progressPercent!=null&&<span className="task-meta">{task.progressPercent}%</span>}
- </div>{task&&properties&&<div className="plan-inline-properties"><LiveTextarea aria-label="事项说明" rows={2} placeholder="说明、链接或图片 Markdown" value={task.reflection} onSave={reflection=>patchTask(task,{reflection})} onError={e=>notify(e.message)}/><label>开始<input type="datetime-local" aria-label="本次开始时间" defaultValue={task.scheduledStart?formatInTimeZone(task.scheduledStart,bootstrap.user.timezone,"yyyy-MM-dd'T'HH:mm"):''} onBlur={e=>{if(e.target.value)void run(()=>patchTask(task,{scheduledStart:timestamp(e.target.value.slice(0,10),e.target.value.slice(11,16),bootstrap.user.timezone)}));}}/></label><label>结束<input type="datetime-local" aria-label="本次结束时间" defaultValue={task.scheduledEnd?formatInTimeZone(task.scheduledEnd,bootstrap.user.timezone,"yyyy-MM-dd'T'HH:mm"):''} onBlur={e=>void run(()=>patchTask(task,{scheduledEnd:e.target.value?timestamp(e.target.value.slice(0,10),e.target.value.slice(11,16),bootstrap.user.timezone):null}))}/></label></div>}
+ </div>{task&&properties&&<div className="plan-inline-properties"><TaskNotes value={task.reflection} loading={task.reflectionComplete===false} onSave={reflection=>patchTask(task,{reflection})} onError={error=>notify(error.message)}/></div>}
+
  <ContextCard point={menuPoint} onClose={()=>setMenuPoint(null)}><button className="menu-item" onClick={()=>{setMenuPoint(null);ctx.newTask(groupId,String(node.attrs.taskId));}}>新建下一条事项</button><button className="menu-item" disabled={!task} onClick={()=>{setMenuPoint(null);setProperties(!properties);}}>编辑本次属性</button><button className="menu-item" onClick={()=>{setMenuPoint(null);if(task)openTask(task);}}>事项详情</button>{task?.habitId&&<button className="menu-item" onClick={()=>{setMenuPoint(null);ctx.newTask(groupId,task.id,title,true);void ctx.save();}}>替换为普通事项</button>}<button className="menu-item danger" onClick={()=>{setMenuPoint(null);void run(remove);}}>删除事项</button></ContextCard></NodeViewWrapper>;
 }
 function GroupView({node,updateAttributes,editor,getPos}:NodeViewProps){
- const ctx=useContext(EditorContext);const {run}=useAction();const [picker,setPicker]=useState(false);const [search,setSearch]=useState('');const [menu,setMenu]=useState<CardPoint|null>(null);const [connections,setConnections]=useState(false);
+ const ctx=useContext(EditorContext);const {run}=useAction();const [picker,setPicker]=useState(false);const [search,setSearch]=useState('');const [menu,setMenu]=useState<CardPoint|null>(null);
  const table=node.attrs.presentation==='table';const fields=(node.attrs.tableFields??[]) as string[];
  const options=useQuery({queryKey:['taskOptions',search],queryFn:()=>api<{id:string;title:string;recordDate:string|null}[]>('taskOptions',{q:search}),enabled:picker});
  const ids:string[]=[];node.forEach(child=>{if(child.type.name==='taskReference')ids.push(String(child.attrs.taskId));});
@@ -72,14 +70,13 @@ function GroupView({node,updateAttributes,editor,getPos}:NodeViewProps){
   const items=[];for(const id of ids){const task=queryClient.getQueryData<TaskDTO>(['task',id])??await api<TaskDTO>('task',{id});items.push({type:'taskItem',attrs:{checked:task.completed===true},content:[{type:'paragraph',content:task.title?[{type:'text',text:task.title}]:[]}]});}
   const pos=getPos();if(typeof pos==='number'){editor.view.dispatch(closeHistory(editor.state.tr));editor.commands.insertContentAt({from:pos,to:pos+node.nodeSize},{type:'taskList',attrs:{convertedTaskIds:ids},content:items.length?items:[{type:'taskItem',content:[{type:'paragraph'}]}]});editor.view.dispatch(closeHistory(editor.state.tr));}setMenu(null);
  };
- const connection=ctx.groups.find(g=>g.id===node.attrs.groupId);
  return<NodeViewWrapper data-group-id={node.attrs.groupId} onClick={(e:React.MouseEvent)=>{if(!node.childCount&&!(e.target as Element).closest('button,input,textarea'))void add();}} className={`record-group ${table?'as-table':''} ${node.childCount===0?'is-empty':''}`} onContextMenu={(e:React.MouseEvent)=>{if(e.defaultPrevented)return;e.preventDefault();e.stopPropagation();setMenu({x:e.clientX,y:e.clientY});}}>
  <div contentEditable={false} className="plan-frame-handle" data-drag-handle draggable aria-label="拖动计划框">⠿</div>
  <div className="group-list-view"><NodeViewContent className="task-list-content"/></div>
  {table&&<GroupTaskTable ids={ids} unavailableIds={ctx.unavailableTaskIds} fields={fields} sizing={node.attrs.tableSizing??{}} order={node.attrs.tableOrder??[]} onViewChange={updateAttributes} onDelete={ctx.deleteTask} onAdd={add} onContinue={add}/>}
 
- <ContextCard point={menu} onClose={()=>setMenu(null)}><button className="menu-item" onClick={()=>{setMenu(null);void add();}}>新建事项</button><button className="menu-item" onClick={()=>{setMenu(null);setConnections(true);}}>连接</button><button className="menu-item" onClick={()=>void run(async()=>{await ctx.setDefaultGroup(String(node.attrs.groupId));setMenu(null);})}>设为默认计划框</button><button className="menu-item" onClick={()=>{updateAttributes({presentation:table?'todo':'table'});setMenu(null);}}>{table?'切换为列表':'切换为表格'}</button><button className="menu-item" onClick={()=>{setMenu(null);setPicker(true);}}>引用已有事项</button><button className="menu-item" onClick={()=>void run(convert)}>转为普通清单</button><button className="menu-item danger" onClick={()=>{if(!window.confirm(`删除计划框将移除 ${ids.length} 条事项引用，可通过撤销恢复。其他有效引用保留。`))return;const pos=getPos();if(typeof pos==='number'){editor.view.dispatch(closeHistory(editor.state.tr));editor.commands.deleteRange({from:pos,to:pos+node.nodeSize});editor.view.dispatch(closeHistory(editor.state.tr));}setMenu(null);}}>删除计划框（{ids.length} 项）</button></ContextCard>
- <Modal open={connections} onOpenChange={setConnections} title="计划框连接"><p className="muted">框内事项继承连接；改期时保留的连接覆盖可在事项详情查看。</p><label><input type="checkbox" checked={connection?.calendarEnabled??true} onChange={e=>void run(()=>ctx.setConnections(String(node.attrs.groupId),e.target.checked,connection?.recordsEnabled??true))}/>日历</label><label><input type="checkbox" checked={connection?.recordsEnabled??true} onChange={e=>void run(()=>ctx.setConnections(String(node.attrs.groupId),connection?.calendarEnabled??true,e.target.checked))}/>总记录</label></Modal>
+ <ContextCard point={menu} onClose={()=>setMenu(null)}><button className="menu-item" onClick={()=>{setMenu(null);void add();}}>新建事项</button><button className="menu-item" onClick={()=>void run(async()=>{await ctx.setDefaultGroup(String(node.attrs.groupId));setMenu(null);})}>设为默认计划框</button><button className="menu-item" onClick={()=>{updateAttributes({presentation:table?'todo':'table'});setMenu(null);}}>{table?'切换为列表':'切换为表格'}</button><button className="menu-item" onClick={()=>{setMenu(null);setPicker(true);}}>引用已有事项</button><button className="menu-item" onClick={()=>void run(convert)}>转为普通清单</button><button className="menu-item danger" onClick={()=>{if(!window.confirm(`删除计划框将移除 ${ids.length} 条事项引用，可通过撤销恢复。其他有效引用保留。`))return;const pos=getPos();if(typeof pos==='number'){editor.view.dispatch(closeHistory(editor.state.tr));editor.commands.deleteRange({from:pos,to:pos+node.nodeSize});editor.view.dispatch(closeHistory(editor.state.tr));}setMenu(null);}}>删除计划框（{ids.length} 项）</button></ContextCard>
+
  <Modal open={picker} onOpenChange={setPicker} title="引用已有事项"><input aria-label="搜索已有事项" value={search} onChange={e=>setSearch(e.target.value)}/>{options.data?.map(t=><button key={t.id} onClick={()=>void run(async()=>{await ctx.referenceTask(String(node.attrs.groupId),t.id);setPicker(false);})}>{t.title}</button>)}</Modal>
  </NodeViewWrapper>;
 }
@@ -97,7 +94,7 @@ function HabitDefinitionView({node}:NodeViewProps){
 }
 
 const attrs=(keys:Record<string,unknown>)=>Object.fromEntries(Object.entries(keys).map(([key,value])=>[key,{default:value}]));
-export const RecordGroup=Node.create({name:'recordGroup',group:'block',content:'taskReference*',isolating:true,draggable:true,addAttributes:()=>attrs({nodeId:null,groupId:null,presentation:'todo',tableFields:['estimatedMinutes','actualSeconds'],tableSizing:{},tableOrder:[],borderColor:'#dedede',calendarEnabled:null,recordsEnabled:null}),parseHTML:()=>[{tag:'section[data-record-group]'}],renderHTML:({HTMLAttributes})=>['section',mergeAttributes(HTMLAttributes,{'data-record-group':''}),0],addNodeView:()=>ReactNodeViewRenderer(GroupView)});
+export const RecordGroup=Node.create({name:'recordGroup',group:'block',content:'taskReference*',isolating:true,draggable:true,addAttributes:()=>attrs({nodeId:null,groupId:null,presentation:'todo',tableFields:['estimatedMinutes','actualSeconds'],tableSizing:{},tableOrder:[],borderColor:'#dedede'}),parseHTML:()=>[{tag:'section[data-record-group]'}],renderHTML:({HTMLAttributes})=>['section',mergeAttributes(HTMLAttributes,{'data-record-group':''}),0],addNodeView:()=>ReactNodeViewRenderer(GroupView)});
 export const TaskReference=Node.create({name:'taskReference',group:'block',atom:true,draggable:false,selectable:false,addAttributes:()=>attrs({nodeId:null,taskId:null,draftTitle:null,draftVersion:null}),parseHTML:()=>[{tag:'div[data-task-reference]'}],renderHTML:({HTMLAttributes})=>['div',mergeAttributes(HTMLAttributes,{'data-task-reference':''})],addNodeView:()=>ReactNodeViewRenderer(TaskView,{stopEvent:({event})=>event.target instanceof Element&&!!event.target.closest('input,textarea,select,button')})});
 export const Columns=Node.create({name:'columns',group:'block',content:'column{2,3}',isolating:true,draggable:true,addAttributes:()=>attrs({nodeId:null}),parseHTML:()=>[{tag:'div[data-columns]'}],renderHTML:({HTMLAttributes})=>['div',mergeAttributes(HTMLAttributes,{'data-columns':''}),0],addNodeView:()=>ReactNodeViewRenderer(ColumnsView)});
 export const Column=Node.create({name:'column',content:'block+',isolating:true,addAttributes:()=>attrs({nodeId:null,width:6}),parseHTML:()=>[{tag:'div[data-column]'}],renderHTML:({HTMLAttributes})=>['div',mergeAttributes(HTMLAttributes,{'data-column':''}),0],addNodeView:()=>ReactNodeViewRenderer(ColumnView,{attrs:({node})=>({style:`flex:${Number(node.attrs.width)||6} 1 0;min-width:0`})})});

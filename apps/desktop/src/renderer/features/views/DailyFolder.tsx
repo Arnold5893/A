@@ -1,3 +1,4 @@
+import {recordDateRange,type RecordDateFilter} from '../../../../../../packages/records/date-filter.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileText, Folder as FolderIcon, LayoutGrid, List, Layers, Search, X, Upload } from 'lucide-react';
 import { today } from '../../../../../../packages/date/index.js';
@@ -21,9 +22,11 @@ export function DailyFolderView({node,onImport}:{node:TreeNode;onImport:()=>void
  useEffect(()=>{const update=()=>setCurrentDate(today(zone));update();const timer=setInterval(update,30000);window.addEventListener('focus',update);return()=>{clearInterval(timer);window.removeEventListener('focus',update);};},[zone]);
  const currentYear=currentDate.slice(0,4),currentMonth=currentDate.slice(0,7);
  const grouping=state.groupingByView[state.view];
- const range=state.relativeDate?relativeDateRange(currentDate,state.relativeDate):state;
+ const dateFilter:RecordDateFilter=state.dateFilter??{mode:state.start||state.end?'custom':'all',start:state.start??undefined,end:state.end??undefined,unit:'week',count:1};
+ const relativeRange=state.relativeDate&&!state.dateFilter?relativeDateRange(currentDate,state.relativeDate):recordDateRange(dateFilter,currentDate);
+ const range={start:relativeRange.start??null,end:relativeRange.end??null};
  // Freeze legacy rolling filters once, so removing the option leaves no hidden moving condition.
- useEffect(()=>{if(browse.ready&&state.relativeDate)patch({start:range.start,end:range.end,relativeDate:null});},[browse.ready,state.relativeDate,range.start,range.end]);
+ useEffect(()=>{if(browse.ready&&state.relativeDate&&!state.dateFilter)patch({start:range.start,end:range.end,relativeDate:null});},[browse.ready,state.relativeDate,range.start,range.end]);
  const children=useMemo(()=>nodes.filter(child=>child.parentId===node.id&&!child.deletedAt),[nodes,node.id]);
  const result=useMemo(()=>groupDocuments(children,zone,state.search,range.start,range.end),[children,zone,state.search,range.start,range.end]);
  const folders=children.filter(child=>child.kind==='folder'&&(!state.search||child.title.toLocaleLowerCase().includes(state.search.toLocaleLowerCase())));
@@ -46,7 +49,7 @@ export function DailyFolderView({node,onImport}:{node:TreeNode;onImport:()=>void
     <IconButton label="关闭文档搜索" tabIndex={searchOpen||state.search?0:-1} onClick={()=>{patch({search:''});setSearchOpen(false);searchButton.current?.focus({preventScroll:true});}}><X size={14}/></IconButton>
    </div></div>
    <button className={`button subtle ${grouping==='time'?'active':''}`} onClick={event=>{const bounds=event.currentTarget.getBoundingClientRect();setGroupPoint({x:bounds.left,y:bounds.bottom+5});}}><Layers size={16}/>分组</button>
-   <FolderDateFilter value={state} onChange={patch} currentDate={currentDate}/>
+   <FolderDateFilter value={dateFilter} onChange={dateFilter=>patch({dateFilter,start:null,end:null,relativeDate:null})} currentDate={currentDate}/>
 
    <Menu trigger={<button className="button primary" disabled={pending}>新建</button>}><button className="menu-item" onClick={()=>void run(()=>create('document'))}><FileText size={16}/>新建文档</button><button className="menu-item" onClick={()=>void run(()=>create('folder'))}><FolderIcon size={16}/>子文件夹</button><div className="separator"/><button className="menu-item" onClick={onImport}><Upload size={16}/>导入文件</button></Menu>
   </div>

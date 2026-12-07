@@ -1,8 +1,9 @@
+import type {RecordDateFilter} from '../../../../../../packages/records/date-filter.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, queryClient, useApp } from '../../lib/api';
 import type { RelativeDateFilter } from './folder-date-filter';
-export type FolderBrowse={view:'list'|'gallery';grouping:'time'|'none';groupingByView:Record<'list'|'gallery','time'|'none'>;expanded:Record<string,boolean>;search:string;start:string|null;end:string|null;relativeDate:RelativeDateFilter|null;scrollTop:number};
+export type FolderBrowse={view:'list'|'gallery';grouping:'time'|'none';groupingByView:Record<'list'|'gallery','time'|'none'>;expanded:Record<string,boolean>;search:string;start:string|null;end:string|null;relativeDate:RelativeDateFilter|null;dateFilter?:RecordDateFilter;scrollTop:number};
 const writeQueues=new Map<string,Promise<unknown>>();
 const defaults:FolderBrowse={view:'list',grouping:'time',groupingByView:{list:'time',gallery:'time'},expanded:{},search:'',start:null,end:null,relativeDate:null,scrollTop:0};
 // Seed both views from the old shared preference once; future edits affect only the active view.

@@ -15,12 +15,12 @@ import { convertGroup } from '../services/convert-group.js';
 import { createField, updateField } from '../services/fields.js';
 import { permanentlyDeleteNode } from '../services/trash.js';
 import { ensureHabitMaintenance } from '../services/habit-maintenance.js';
-import { updateConnections,readConnectionTree } from '../services/connections.js';
+import { readConnectionTree } from '../services/connections.js';
 import { repairPlanCompatibility } from '../services/plan-compatibility.js';
 import { resolveToday } from '../services/today.js';
 import { recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
 const uuid = z.string().uuid();
-const listQuery = z.object({ start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
+const listQuery = z.object({ fullReflection:z.enum(['true','false']).transform(v=>v==='true').optional(),start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
 type Context = { ownerId: string; params: Record<string, string>; query: Record<string, string | undefined>; body: unknown; request: FastifyRequest };
 type Handler = (c: Context) => Promise<unknown>;
 export async function registerRoutes(app: FastifyInstance) {
@@ -61,7 +61,6 @@ export async function registerRoutes(app: FastifyInstance) {
   });
   route('GET','/tree', async ({ownerId,query}) => { const active = await activeNodeIds(db,ownerId); return db.node.findMany({ where: { ownerId, parentId: query.parentId ?? null, id: { in: [...active] } }, include: { folder: true }, orderBy: { position: 'asc' }, take: 200 }); });
   route('POST','/nodes', ({ownerId,body}) => createNode(ownerId,z.object({kind:z.enum(['folder','document']),parentId:uuid.nullable().optional(),title:z.string().max(500).optional()}).strict().parse(body)));
-  route('PATCH','/nodes/:id/connections',({ownerId,params,body})=>updateConnections(ownerId,uuid.parse(params.id),z.object({calendar:z.boolean().nullable().optional(),records:z.boolean().nullable().optional()}).strict().parse(body)));
   route('PATCH','/nodes/:id',({ownerId,params,body})=>moveNode(ownerId,uuid.parse(params.id),z.object({title:z.string().max(500).optional(),parentId:uuid.nullable().optional(),position:z.number().finite().optional(),planDate:recordDate.optional()}).strict().parse(body)));
   route('DELETE','/nodes/:id',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id)));
   route('POST','/nodes/:id/restore',({ownerId,params})=>trashNode(ownerId,uuid.parse(params.id),true));
@@ -70,7 +69,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('GET','/documents/:id/preview',async ({ownerId,params})=>{const node=await ownedNode(db,ownerId,params.id);const doc=await getDocument(ownerId,params.id);const names=new Map(doc.tasks.map(t=>[t.id,t.title]));const lines:string[]=[];const visit=(n:EditorNode)=>{if(n.type==='text')lines.push(n.text??'');if(n.type==='taskReference')lines.push('☐ '+(names.get(String(n.attrs?.taskId))??''));n.content?.forEach(visit);};visit(doc.content as unknown as EditorNode);return {text:lines.join('\n').slice(0,700),planDate:doc.planDate,createdAt:node.createdAt};});
   route('GET','/documents/:id',async ({ownerId,params})=>{ await transact(ownerId,tx=>ensureHabitsIn(tx,ownerId,uuid.parse(params.id))); return getDocument(ownerId,params.id); });
   route('PUT','/documents/:id/content',({ownerId,params,body})=>{ const input=z.object({content:z.unknown(),schemaVersion:z.literal(1),expectedVersion:z.number().int().positive(),clientMutationId:uuid,deletedTaskIds:z.array(uuid).max(500).optional()}).strict().parse(body);return saveDocument(ownerId,uuid.parse(params.id),input.content,input.expectedVersion,input.clientMutationId,input.deletedTaskIds); });
-  route('PATCH','/documents/:id/settings',({ownerId,params,body})=>documentSettings(ownerId,uuid.parse(params.id),z.object({defaultGroupId:uuid.optional(),includeHabits:z.boolean().optional(),calendarDefault:z.boolean().optional(),recordsDefault:z.boolean().optional(),groups:z.array(z.object({id:uuid,calendarEnabled:z.boolean().optional(),recordsEnabled:z.boolean().optional()})).optional()}).strict().parse(body)));
+  route('PATCH','/documents/:id/settings',({ownerId,params,body})=>documentSettings(ownerId,uuid.parse(params.id),z.object({defaultGroupId:uuid.optional(),includeHabits:z.boolean().optional()}).strict().parse(body)));
   route('POST','/documents/:id/duplicate',({ownerId,params})=>duplicateDocument(ownerId,uuid.parse(params.id)));
   route('POST','/documents/:id/reference-task',({ownerId,params,body})=>referenceTask(ownerId,uuid.parse(params.id),z.object({taskId:uuid,groupId:uuid,expectedDocumentVersion:z.number().int()}).strict().parse(body)));
   route('POST','/documents/:id/convert-group',({ownerId,params,body})=>{const input=z.object({index:z.number().int().nonnegative(),path:z.array(z.number().int().nonnegative()).min(1).max(40).optional(),expectedVersion:z.number().int(),mode:z.enum(['record','plain'])}).strict().parse(body);return convertGroup(ownerId,uuid.parse(params.id),input.index,input.expectedVersion,input.mode,input.path);});
@@ -137,7 +136,7 @@ export async function registerRoutes(app: FastifyInstance) {
   route('POST','/record-tasks/:id/comments',({ownerId,params,body})=>addComment(ownerId,params.id,body));
   route('PATCH','/comments/:id',({ownerId,params,body})=>changeComment(ownerId,params.id,z.object({body:z.string()}).parse(body).body));
   route('DELETE','/comments/:id',({ownerId,params})=>changeComment(ownerId,params.id));
-  route('GET','/analytics',({ownerId,query})=>{const input=z.object({scope:z.enum(['records','connected']).default('records'),start:recordDate,end:recordDate}).parse(query);return analytics(ownerId,input.scope,input.start,input.end);});
+  route('GET','/analytics',({ownerId,query})=>{const input=z.object({scope:z.literal('records').optional(),start:recordDate,end:recordDate}).parse(query);return analytics(ownerId,input.start,input.end);});
   route('PATCH','/settings',async ({ownerId,body})=>{const {timezone,dailyPlanFolderId}=z.object({timezone:z.string().refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true;}catch{return false;}},'时区不合法').optional(),dailyPlanFolderId:uuid.nullable().optional()}).strict().parse(body);if(dailyPlanFolderId)await ownedNode(db,ownerId,dailyPlanFolderId);if(timezone)await db.user.update({where:{id:ownerId},data:{timezone}});return db.userSetting.update({where:{ownerId},data:{dailyPlanFolderId}});});
   route('POST','/imports/documents',({ownerId,body})=>importDocument(ownerId,body));
   route('GET','/imports/receipts/:id',({ownerId,params})=>db.importReceipt.findUnique({where:{ownerId_clientImportId:{ownerId,clientImportId:uuid.parse(params.id)}}}));

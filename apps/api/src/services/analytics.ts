@@ -1,7 +1,7 @@
 import { db } from '../db/index.js';
 import { scopeWhere, taskInclude } from './scope.js';
-export async function analytics(ownerId: string, scope: 'records' | 'connected', start: string, end: string) {
-  const where = await scopeWhere(db, ownerId, scope);
+export async function analytics(ownerId: string, start: string, end: string) {
+  const where = await scopeWhere(db, ownerId, 'records');
   const tasks = await db.task.findMany({ where: { AND: [where, { recordDate: { gte: start, lte: end } }] }, include: taskInclude });
   const unassigned = await db.task.count({ where: { AND: [where, { recordDate: null }] } });
   const days = new Map<string, { date: string; completed: number; seconds: number }>(); const tags = new Map<string, number>(); const habits = new Map<string, { id: string; title: string; total: number; completed: number }>();

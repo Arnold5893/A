@@ -6,11 +6,13 @@ import type { EditorNode } from '../../../../packages/contracts/index.js';
 import { defaultDocumentName } from './filename-prefix.js';
 import { syncTaskDeletionHistory } from './document-task-history.js';
 import { changePlanDateIn } from './plan-placement.js';
-import { applyConnections } from './connections.js';
+import { syncPlanMembership } from './connections.js';
 import { today } from '../../../../packages/date/index.js';
 
 export async function syncReferences(tx: Tx, ownerId: string, documentId: string, content: EditorNode) {
-  const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId } });
+  await tx.document.findUniqueOrThrow({where:{nodeId:documentId},select:{nodeId:true}});
+  const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId}});
+  const automatic=!!plan;
   // Body checklists never bind business tasks.
   const stripBodyBindings = (node: EditorNode) => {
     if (node.type === 'taskList' || node.type === 'taskItem') {
@@ -19,11 +21,11 @@ export async function syncReferences(tx: Tx, ownerId: string, documentId: string
     node.content?.forEach(stripBodyBindings);
   };
   stripBodyBindings(content);
-  const groups: { id: string; nodeId: string; tasks: string[];calendarEnabled?:boolean;recordsEnabled?:boolean }[] = [];
+  const groups: { id: string; nodeId: string; tasks: string[] }[] = [];
   const collect=(n:EditorNode,parent?:string)=>{
     let groupId=parent;
     if(n.type==='recordGroup'){
-      groupId=String(n.attrs?.groupId??randomUUID());const nodeId=String(n.attrs?.nodeId??randomUUID());n.attrs={...n.attrs,groupId,nodeId};groups.push({id:groupId,nodeId,tasks:[],calendarEnabled:typeof n.attrs.calendarEnabled==='boolean'?n.attrs.calendarEnabled:undefined,recordsEnabled:typeof n.attrs.recordsEnabled==='boolean'?n.attrs.recordsEnabled:undefined});
+      groupId=String(n.attrs?.groupId??randomUUID());const nodeId=String(n.attrs?.nodeId??randomUUID());n.attrs={...n.attrs,groupId,nodeId};delete n.attrs.calendarEnabled;delete n.attrs.recordsEnabled;groups.push({id:groupId,nodeId,tasks:[]});
     }
     if(n.type==='taskReference'){
       const found=groups.find(g=>g.id===groupId);if(!found)fail('BAD_REFERENCE','事项引用必须位于内容组');const taskId=String(n.attrs?.taskId);if(groups.some(g=>g.tasks.includes(taskId)))fail('DUPLICATE_REFERENCE','同一文档不能重复引用同一事项');found.tasks.push(taskId);
@@ -43,7 +45,7 @@ export async function syncReferences(tx: Tx, ownerId: string, documentId: string
   for (const g of groups) {
     const existing = await tx.recordGroup.findUnique({ where: { id: g.id } });
     if (existing && existing.documentId !== documentId) fail('BAD_REFERENCE', '参与组属于其他文档');
-    await tx.recordGroup.upsert({ where: { id: g.id }, create: { id: g.id, documentId, nodeIdInEditor: g.nodeId, calendarEnabled: g.calendarEnabled??doc.calendarDefault, recordsEnabled: g.recordsEnabled??doc.recordsDefault }, update: { nodeIdInEditor: g.nodeId } });
+    await tx.recordGroup.upsert({ where: { id: g.id }, create: { id: g.id, documentId, nodeIdInEditor: g.nodeId, calendarEnabled: automatic, recordsEnabled: automatic }, update: { nodeIdInEditor: g.nodeId,calendarEnabled:automatic,recordsEnabled:automatic } });
   }
   await tx.documentTask.deleteMany({ where: { documentId } });
   for (const g of groups) if (g.tasks.length) await tx.documentTask.createMany({ data: g.tasks.map((taskId, position) => ({ documentId, taskId, groupId: g.id, position })) });
@@ -92,7 +94,7 @@ async function copyContent(tx: Tx, ownerId: string, source: EditorNode): Promise
   await copy(content);
   return content;
 }
-export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: string; parentId?: string | null; title?: string;  suppressConnections?:boolean }) {
+export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: string; parentId?: string | null; title?: string }) {
   if(input.kind==='document'&&!input.parentId){const folder=await tx.node.findFirst({where:{ownerId,kind:'folder',parentId:null,title:'文档',deletedAt:null}});if(!folder)fail('NO_FOLDER','请先创建或选择文件夹');input={...input,parentId:folder.id};}
   if (input.parentId && (await ownedNode(tx, ownerId, input.parentId)).kind !== 'folder') fail('NOT_FOLDER','只能在文件夹内创建内容');
   const folder = input.parentId ? await tx.folderSetting.findUnique({ where: { nodeId: input.parentId } }) : null;
@@ -100,8 +102,7 @@ export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: strin
   if (input.kind === 'folder') await tx.folderSetting.create({ data: { nodeId: node.id } });
   else {
     await tx.document.create({ data: { nodeId: node.id, content: json(emptyContent()) } });
-    if(input.suppressConnections)await tx.nodeConnection.create({data:{nodeId:node.id,calendar:false,records:false}});
-    await applyConnections(tx,ownerId,node.id);
+    await syncPlanMembership(tx,ownerId,node.id);
   }
   return node;
 }
@@ -110,7 +111,7 @@ export const getDocument=(ownerId:string,id:string)=>getDocumentIn(db,ownerId,id
 export async function getDocumentIn(tx:Tx,ownerId: string, id: string) {
   await ownedNode(tx, ownerId, id);
   const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: id }, include: { groups: true, references: { include: { task: { include: taskInclude } } } } });
-  const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}});const { references, ...rest } = doc; return { ...rest, planDate:plan?.recordDate??null, tasks: await Promise.all(references.filter(r => !r.task.deletedAt).map(r => toDTO(tx, r.task))) };
+  const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}});const { references, ...rest } = doc; return { ...rest,calendarDefault:!!plan,recordsDefault:!!plan,groups:rest.groups.map(group=>({...group,calendarEnabled:!!plan,recordsEnabled:!!plan})), planDate:plan?.recordDate??null, tasks: await Promise.all(references.filter(r => !r.task.deletedAt).map(r => toDTO(tx, r.task))) };
 }
 export async function saveDocument(ownerId: string, id: string, content: unknown, expectedVersion: number, clientMutationId?: string, deletedTaskIds:string[]=[]) {
   return transact(ownerId, async tx => {
@@ -156,13 +157,13 @@ export async function moveNode(ownerId: string, id: string, patch: { title?: str
   return transact(ownerId, async tx => { const moving=await ownedNode(tx, ownerId, id);if(moving.kind==='document'&&patch.parentId===null)fail('NO_FOLDER','文档必须放入文件夹');
     if(patch.parentId&&(await ownedNode(tx,ownerId,patch.parentId)).kind!=='folder')fail('NOT_FOLDER','只能移动到文件夹');let p = patch.parentId; while (p) { if (p === id) fail('CYCLE', '不能移动到自身或子级'); const ancestor = await ownedNode(tx, ownerId, p); p = ancestor.parentId; }
     const {planDate,...nodePatch}=patch;if(planDate)await changePlanDateIn(tx,ownerId,id,planDate);
-    const updated=await tx.node.update({where:{id},data:nodePatch});if(patch.parentId!==undefined)await applyConnections(tx,ownerId,id);return updated;
+    const updated=await tx.node.update({where:{id},data:nodePatch});if(patch.parentId!==undefined)await syncPlanMembership(tx,ownerId,id);return updated;
   });
 }
 export async function trashNode(ownerId: string, id: string, restore = false) {
   return transact(ownerId, async tx => { const node = await ownedNode(tx, ownerId, id, true);
     if (restore && node.parentId && !(await activeNodeIds(tx, ownerId)).has(node.parentId)) fail('PARENT_IN_TRASH', '请先恢复上级文件夹');
-    const updated=await tx.node.update({where:{id},data:{deletedAt:restore?null:new Date()}});if(restore)await applyConnections(tx,ownerId,id);return updated;
+    const updated=await tx.node.update({where:{id},data:{deletedAt:restore?null:new Date()}});if(restore)await syncPlanMembership(tx,ownerId,id);return updated;
   });
 }
 export async function duplicateDocument(ownerId: string, id: string) {
@@ -178,6 +179,6 @@ export async function duplicateDocument(ownerId: string, id: string) {
     };await makeBody(source);
     const content = await copyContent(tx, ownerId, source);
     await tx.document.update({ where: { nodeId: copy.id }, data: { content: json(content), calendarDefault: doc.calendarDefault, recordsDefault: doc.recordsDefault,calendarBase:doc.calendarDefault,recordsBase:doc.recordsDefault, includeHabits: false } });
-    await syncReferences(tx, ownerId, copy.id, content);await applyConnections(tx,ownerId,copy.id); return copy;
+    await syncReferences(tx, ownerId, copy.id, content);await syncPlanMembership(tx,ownerId,copy.id); return copy;
   });
 }

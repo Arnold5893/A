@@ -36,7 +36,7 @@ export function handlePlanHistoryKey(editor:Editor,event:KeyboardEvent){
  if(!(event.ctrlKey||event.metaKey)||event.altKey||event.isComposing)return false;
  const redo=event.key.toLowerCase()==='y'||event.key.toLowerCase()==='z'&&event.shiftKey;
  const undo=event.key.toLowerCase()==='z'&&!event.shiftKey;if(!redo&&!undo)return false;
- const target=event.target;
+ const target=event.target;if(target instanceof Element&&target.closest('.task-notes'))return false;
  if(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement){
   if(!target.closest('.record-group')||target.type!=='checkbox'&&target.value!=='')return false;
  }else if(target instanceof Element&&target!==document.body&&!editor.view.dom.contains(target))return false;

@@ -16,6 +16,7 @@ import { monthWeeks, type MonthDisplay } from './calendar-model';
 import { today, shiftDay, timestamp } from '../../../../../../packages/date/index.js';
 import { allTasks, api, invalidate, useAction, useApp } from '../../lib/api';
 import { ContextCard, type CardPoint } from '../../components/ContextCard';
+import { TemporalInput } from '../../components/TemporalInput';
 import { IconButton, LoadState, Menu, Modal } from '../../components/ui';
 import { useShortcuts } from '../../lib/shortcuts';
 import { displayCombo } from '../../lib/shortcut-keys';
@@ -184,7 +185,7 @@ export function CalendarView({ embedded = false,onRemove }: { embedded?: boolean
       <Modal open={!!entry} onOpenChange={open=>{if(!open)setEntry(null);}} title="新建事项">
         <form onSubmit={event=>{event.preventDefault();if(entry?.title.trim())void run(async()=>{await add(entry.title.trim(),entry.date,entry.startTime,entry.endTime);setEntry(null);});}}>
           <p className="muted">{entry?.date??'未安排日期'}</p><input autoFocus aria-label="新事项名称" className="context-new-task" value={entry?.title??''} disabled={pending} onChange={event=>setEntry(value=>value?{...value,title:event.target.value}:value)} onKeyDown={event=>{if(event.key==='Enter'&&(event.nativeEvent.isComposing||event.nativeEvent.keyCode===229))event.preventDefault();}}/>
-          {entry?.date&&<div className="time-pair"><label>开始时间<input aria-label="新事项开始时间" type="time" step={60} value={entry.startTime??''} onChange={event=>setEntry(value=>value?{...value,startTime:event.target.value}:value)}/></label><label>结束时间<input aria-label="新事项结束时间" type="time" step={60} value={entry.endTime??''} onChange={event=>setEntry(value=>value?{...value,endTime:event.target.value}:value)}/></label></div>}
+          {entry?.date&&<div className="time-pair"><label>开始时间<TemporalInput label="新事项开始时间" zone={zone} value={entry.startTime??''} onChange={value=>setEntry(current=>current?{...current,startTime:value}:current)}/></label><label>结束时间<TemporalInput label="新事项结束时间" zone={zone} value={entry.endTime??''} onChange={value=>setEntry(current=>current?{...current,endTime:value}:current)}/></label></div>}
           <footer className="modal-footer"><button type="submit" className="button primary" disabled={pending||!entry?.title.trim()}>创建</button></footer>
         </form>
       </Modal>

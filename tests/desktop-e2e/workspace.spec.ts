@@ -14,7 +14,7 @@ test('Electron 本地界面：注册 → 今天 → 日历 → 总记录 → 双
   await page.getByLabel('事项名称').last().press('Enter');await page.getByLabel('新事项标题').last().fill('完成第一项计划');await page.getByLabel('新事项标题').last().press('Enter');await expect(page.getByLabel('事项名称')).toHaveCount(4);
   await page.getByRole('checkbox',{name:'完成 完成第一项计划',exact:true}).click();await expect(page.getByRole('checkbox',{name:'完成 完成第一项计划',exact:true})).toBeChecked();
   await mkdir('docs/screenshots',{recursive:true});await page.screenshot({path:'docs/screenshots/today.png'});
-  await page.locator('.file-tree .tree-label').filter({hasText:'每日计划'}).first().click({button:'right'});const recordToggle=page.locator('.context-card').getByRole('button',{name:'连接总记录',exact:true});if(await recordToggle.getAttribute('aria-pressed')!=='true')await recordToggle.click();await expect(recordToggle).toHaveAttribute('aria-pressed','true');await page.keyboard.press('Escape');
+  await page.locator('.file-tree .tree-label').filter({hasText:'每日计划'}).first().click({button:'right'});await expect(page.getByRole('button',{name:/连接日历|连接总记录/})).toHaveCount(0);await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'日历',exact:true}).first().click();await page.screenshot({path:'docs/screenshots/calendar.png'});await page.getByRole('button',{name:'日',exact:true}).click();await expect(page.getByText('完成第一项计划',{exact:true}).filter({visible:true}).first()).toBeVisible();
   await page.getByRole('button',{name:'总记录',exact:true}).first().click();await expect(page.getByRole('table')).toBeVisible();await page.screenshot({path:'docs/screenshots/records.png'});
   const friend=await launch(friendData);const fp=await friend.firstWindow();await signup(fp,friendEmail,'验收朋友');

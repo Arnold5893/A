@@ -16,7 +16,6 @@ afterAll(async () => { const { db } = await import('../../apps/api/src/db/index.
 const services = async () => ({ ...await import('../../apps/api/src/services/documents.js'), ...await import('../../apps/api/src/services/daily.js'), ...await import('../../apps/api/src/services/tasks.js') });
 it('正文 Markdown 待办不生成事项，空标题创建被拒绝', async () => {
   const s = await services(); const node = await s.createNode(ownerId, { kind: 'document' });
-  await s.documentSettings(ownerId, node.id, { calendarDefault: true, recordsDefault: true });
   const doc = await s.getDocument(ownerId, node.id);
   const content: EditorNode = { type: 'doc', content: [{ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: true }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '只是正文' }] }] }] }] };
   const saved = await s.saveDocument(ownerId, node.id, content, doc.version);
@@ -95,13 +94,13 @@ it('习惯删除、重开与恢复，只影响本次执行',async()=>{
  const {restoreTask}=await import('../../apps/api/src/services/tasks.js');await restoreTask(ownerId,task.id);
  expect((await s.getDocument(ownerId,a.documentId)).tasks.some(t=>t.id===task.id)).toBe(true);
 });
-it('连接关闭的事项改期不被目标默认连接开启，原事项保留',async()=>{
+it('旧关闭状态不再屏蔽计划事项，改期后自动同步',async()=>{
  const {s,task,documentId}=await newTask('2098-07-01');const doc=await s.getDocument(ownerId,documentId);
- await s.documentSettings(ownerId,documentId,{groups:[{id:doc.groups[0].id,calendarEnabled:false,recordsEnabled:false}]});
+ const {db}=await import('../../apps/api/src/db/index.js');await db.recordGroup.update({where:{id:doc.groups[0].id},data:{calendarEnabled:false,recordsEnabled:false}});await db.task.update({where:{id:task.id},data:{calendarOverride:false,recordsOverride:false}});
  const moved=await s.updateTask(ownerId,task.id,{expectedVersion:task.version,recordDate:'2098-07-02'});
- expect(moved.calendarOverride).toBe(false);expect(moved.recordsOverride).toBe(false);
+ expect(moved.calendarOverride).toBeNull();expect(moved.recordsOverride).toBeNull();
  const {queryTasks}=await import('../../apps/api/src/services/scope.js');
- expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(false);
+ expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(true);
  expect((await s.getDocument(ownerId,moved.dailyDocumentId!)).tasks.some(t=>t.id===task.id)).toBe(true);
 });
 it('跨框移动保留身份和附属属性，撤销恢复原框及顺序',async()=>{
@@ -167,12 +166,10 @@ it('撤销只清理本次创建且未编辑的空目标文档，有其他正文�
  changed=await s.updateTask(ownerId,task.id,{expectedVersion:restored.version,recordDate:'2093-03-03'});const target=changed.dailyDocumentId!;const doc=await s.getDocument(ownerId,target);const content=structuredClone(doc.content) as unknown as EditorNode;content.content!.push({type:'paragraph',content:[{type:'text',text:'另一处编辑'}]});await s.saveDocument(ownerId,target,content,doc.version);
  restored=await undoTaskMutation(ownerId,changed.undoToken!);expect(restored.recordDate).toBe('2093-03-01');expect(JSON.stringify((await s.getDocument(ownerId,target)).content)).toContain('另一处编辑');
 });
-it('改期连接覆盖不关闭其他位置的独立有效引用',async()=>{
- const {s,task,documentId}=await newTask('2093-04-01');let doc=await s.getDocument(ownerId,documentId);await s.documentSettings(ownerId,documentId,{groups:[{id:doc.groups[0].id,calendarEnabled:false,recordsEnabled:false}]});
- const changed=await s.updateTask(ownerId,task.id,{expectedVersion:task.version,recordDate:'2093-04-02'});expect(changed.recordsOverride).toBe(false);
- const other=(await s.ensureDaily(ownerId,'2093-04-03')).documentId;doc=await s.getDocument(ownerId,other);await s.referenceTask(ownerId,other,{taskId:task.id,groupId:doc.groups[0].id,expectedDocumentVersion:doc.version});
- const {queryTasks}=await import('../../apps/api/src/services/scope.js');expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(true);
- await s.trashNode(ownerId,other);expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(false);
+it('多个计划引用自动参与，最后一个有效计划回收才隐藏事项',async()=>{
+ const {s,task,documentId}=await newTask('2093-04-01');const changed=await s.updateTask(ownerId,task.id,{expectedVersion:task.version,recordDate:'2093-04-02'});expect(changed.recordsOverride).toBeNull();
+ const other=(await s.ensureDaily(ownerId,'2093-04-03')).documentId;const doc=await s.getDocument(ownerId,other);await s.referenceTask(ownerId,other,{taskId:task.id,groupId:doc.groups[0].id,expectedDocumentVersion:doc.version});
+ const {queryTasks}=await import('../../apps/api/src/services/scope.js');await s.trashNode(ownerId,changed.dailyDocumentId!);expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(true);await s.trashNode(ownerId,other);expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(false);expect((await s.getDocument(ownerId,documentId)).tasks.some(t=>t.id===task.id)).toBe(false);
 });
 it('兼容迁移失败时正文与关联一并回滚，修复配置后可重跑',async()=>{
  const {db,transact}=await import('../../apps/api/src/db/index.js');const s=await services();const {repairPlanCompatibility}=await import('../../apps/api/src/services/plan-compatibility.js');
@@ -233,4 +230,8 @@ it('文档草稿原子创建及改名，过期事项版本不会覆盖其他入�
  content=structuredClone(doc.content) as unknown as EditorNode;content.content!.find(n=>n.type==='recordGroup')!.content!.find(n=>n.attrs?.taskId===id)!.attrs={...ref.attrs,draftTitle:'旧草稿',draftVersion:task.version};
  await s.updateTask(ownerId,id,{expectedVersion:task.version,title:'其他入口更新'});const fresh=await s.getDocument(ownerId,documentId);
  await expect(s.saveDocument(ownerId,documentId,content,fresh.version)).rejects.toThrow('事项已更新');expect((await s.getDocument(ownerId,documentId)).tasks.find(t=>t.id===id)?.title).toBe('其他入口更新');
+});
+
+it('清除日期保留独立记录，撤销恢复原来源，不遗留额外直接标记',async()=>{
+ const {s,task,documentId}=await newTask('2092-09-01');const cleared=await s.updateTask(ownerId,task.id,{expectedVersion:task.version,recordDate:null,confirmClearDate:true});expect(cleared).toMatchObject({directCalendar:true,directRecords:true,dailyDocumentId:null});const {undoTaskMutation}=await import('../../apps/api/src/services/tasks.js');const restored=await undoTaskMutation(ownerId,cleared.undoToken!);expect(restored).toMatchObject({directCalendar:false,directRecords:false,dailyDocumentId:documentId});await s.trashNode(ownerId,documentId);const {queryTasks}=await import('../../apps/api/src/services/scope.js');expect((await queryTasks(ownerId,'records',{q:task.title})).data.some(t=>t.id===task.id)).toBe(false);
 });
