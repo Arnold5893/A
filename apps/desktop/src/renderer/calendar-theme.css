@@ -38,3 +38,27 @@
 .calendar-view .calendar-date-label{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:2px;min-width:0;max-width:100%;background:transparent;color:inherit}
 .calendar-view .calendar-month-label{white-space:nowrap;font-weight:400;color:#929292;line-height:24px}
 .calendar-view .calendar-date-value{flex:0 0 auto;white-space:nowrap}
+/* 年视图 */
+.year-calendar-grid{height:var(--calendar-grid-height);overflow:hidden}
+.year-view{height:100%;display:flex;flex-direction:column;gap:8px;min-height:0;--year-today:#2f7d52;--year-past:#4f9d6f;--year-cell:32px}
+.year-toolbar{flex:0 0 auto;display:flex;align-items:center;gap:10px}
+.year-hint{font-size:12px;color:var(--muted)}
+.year-months{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:10px}
+.year-month{min-height:0;display:flex;flex-direction:column;gap:4px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.year-month.current{border-color:color-mix(in srgb,var(--year-today) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--year-today) 18%,transparent);background:color-mix(in srgb,var(--year-today) 4%,var(--surface))}
+.year-month header{flex:0 0 auto;font-size:11.5px;line-height:1.2;color:var(--muted)}
+.year-month.current header{color:var(--ink);font-weight:600}
+.year-month-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));gap:4px;align-content:center;align-items:center;justify-items:center}
+.year-cell{width:100%;height:100%;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;border:0;border-radius:3px;padding:0;font-size:10px;line-height:1;color:var(--muted);background:transparent;cursor:pointer}
+.year-cell.past{background:color-mix(in srgb,var(--year-past) 20%,transparent);color:color-mix(in srgb,var(--year-past) 75%,var(--ink))}
+.year-cell.future{border:1px solid color-mix(in srgb,var(--line) 55%,transparent);color:var(--faint);background:transparent;opacity:.45}
+.year-cell.today{background:var(--year-today);color:var(--surface);font-weight:600;box-shadow:0 0 0 2px color-mix(in srgb,var(--year-today) 28%,transparent),0 0 10px color-mix(in srgb,var(--year-today) 35%,transparent)}
+.year-cell.blank{background:transparent;cursor:default}
+.year-cell:not(.blank):hover{outline:1px solid color-mix(in srgb,var(--ink) 25%,transparent);outline-offset:-1px}
+.year-weeks{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-content:space-between;gap:0 10px}
+.year-week{min-height:0;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:5px;padding:1px}
+.year-week.current{background:color-mix(in srgb,var(--year-today) 10%,transparent)}
+.year-week .year-cell{width:var(--year-cell);height:var(--year-cell);min-width:0;min-height:0;flex:0 0 auto}
+.year-week-no{display:flex;align-items:center;justify-content:flex-end;flex:0 0 24px;padding-right:2px;font-size:9.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+
+.year-month-grid .year-cell{width:var(--year-cell);height:var(--year-cell);min-width:0;min-height:0;border-radius:4px}
