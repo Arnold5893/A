@@ -12,4 +12,4 @@
 | M5 分享与统计 | services/sharing.ts、analytics.ts、routes | ShareGrant 实时 ACL、纯文本评论与回复、共享 DTO 不含私密正文 |
 | M6 发行 | electron-builder.yml、compose.yaml、Dockerfile、tests、docs | NSIS 安装包、SHA256、双账号集成测试、安装/升级/卸载待实机验证 |
 
-执行状态与未验证项以 docs/VERIFICATION.md 为准，不以计划表代表通过。
+计划表不代表执行完成或验收通过。

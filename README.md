@@ -20,7 +20,7 @@ Windows 优先的计划、文档与记录桌面应用。React 界面打包在 El
 - 导入 `.md`、`.txt`、`.docx` 到可编辑普通文档，不自动生成 Task。`.doc` 需先另存为 `.docx`。Word 保留语义内容，不承诺精确排版；图片、复杂对象等有转换说明。无需安装 Microsoft Word。
 - 文档可导出 Markdown，总记录可导出 CSV，设置可导出不含密码/会话的 JSON 备份。
 
-安装包未代码签名。保留系统正常安全检查，不需要关闭安全保护。版本覆盖升级保留 userData；卸载不删除服务端数据。实际检查范围见 [VERIFICATION](docs/VERIFICATION.md)。
+安装包未代码签名。保留系统正常安全检查，不需要关闭安全保护。版本覆盖升级保留 userData；卸载不删除服务端数据。
 
 ## 开发启动
 
@@ -81,7 +81,7 @@ pnpm dev:api
 pnpm typecheck
 pnpm lint
 pnpm test
-# 独立 *_test PostgreSQL 数据库先执行迁移，详见 docs/VERIFICATION.md
+# 集成测试使用独立 *_test PostgreSQL 数据库；测试前先对该数据库执行迁移
 pnpm test:integration
 pnpm build:api
 pnpm build:desktop
