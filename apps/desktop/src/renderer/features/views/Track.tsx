@@ -16,6 +16,8 @@ const BANDS = [
 ] as const;
 const WHEEL_ITEM_WIDTH = 220;
 const WHEEL_GAP = 10;
+/** 一个时间块里最多平铺的事项，超出部分用「还有 N 项」提示（悬浮卡里有完整列表）。 */
+const SLOT_TASK_LIMIT = 4;
 
 type Category = 'work' | 'health' | 'study' | 'neg';
 type DragKind = 'task' | 'habit';
@@ -551,15 +553,15 @@ export function Track() {
               <button type="button" className="track-plan-remove" aria-label="删除计划" onClick={event => { event.stopPropagation(); void removePlan(hour); }}><X size={11} /></button>
             )}
             {slot?.kind === 'normal' && <div className="track-reveal">
-              {!!slot.tasks.length && <div className="track-task-list">
-                {slot.tasks.slice(0, 3).map((task, index) => (
+              {!!slot.tasks.length && <div className="track-task-list" onWheel={event => event.stopPropagation()}>
+                {slot.tasks.slice(0, SLOT_TASK_LIMIT).map(task => (
                   <div className={`track-task-row ${task.type === 'done' ? 'done' : ''}`} key={task.taskId}>
                     <i className={`track-task-bar ${task.type === 'done' ? 'done' : categoryOf(task.title)}`} />
                     <span className="track-task-name">{task.title}{task.type === 'done' && <span className="track-task-check">✓</span>}</span>
                     {isNow && <button type="button" className="track-task-remove" aria-label={`移除 ${task.title}`} onClick={event => { event.stopPropagation(); void removeSlotTask(hour, task.taskId); }}><X size={11} /></button>}
-                    {index === 2 && slot.tasks.length > 3 && <span className="track-task-more">+{slot.tasks.length - 3}</span>}
                   </div>
                 ))}
+                {slot.tasks.length > SLOT_TASK_LIMIT && <div className="track-task-more">还有 {slot.tasks.length - SLOT_TASK_LIMIT} 项</div>}
               </div>}
               {slot.note && <div className="track-note">{slot.note}</div>}
             </div>}
