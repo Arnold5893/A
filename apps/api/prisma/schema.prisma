@@ -82,7 +82,6 @@ model Document {
   nodeId String @id
   node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   content Json
-  reportPending Boolean @default(false)
   schemaVersion Int @default(1)
   version Int @default(1)
   includeHabits Boolean @default(false)
@@ -92,6 +91,7 @@ model Document {
   recordsBase Boolean @default(false)
   defaultGroupId String?
   importMetadata Json?
+  reportPending Boolean @default(false)
   groups RecordGroup[]
   references DocumentTask[]
 }
@@ -295,11 +295,23 @@ model DocumentMutation {
   createdAt DateTime @default(now())
   @@id([documentId, clientMutationId])
 }
+// Only the deliberately shared projection lives here; private workspace data stays local.
+model PublishedSpace {
+  ownerId String @id
+  workspaceId String @unique
+  deviceId String
+  generation String
+  revision Int @default(-1)
+  snapshot Json
+  updatedAt DateTime @updatedAt
+}
+model ServerIdentity {
+  id String @id
+  value String
+}
 model TimeSlot {
   id String @id @default(uuid())
   ownerId String
-  // 与 Task.recordDate / DailyPlanIndex.recordDate 一致，使用 YYYY-MM-DD 文本，
-  // 避免 DATE 经过驱动/时区转换后错位一天。
   date String
   hour Int
   kind String @default("normal")

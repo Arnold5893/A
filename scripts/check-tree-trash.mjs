@@ -33,6 +33,6 @@ try{
  await page.getByRole('button',{name:'恢复 测试目标文件夹',exact:true}).click();
  await expect(row(ids.b)).toHaveCount(1);
  await expect(page.getByRole('dialog',{name:'回收站',exact:true})).toBeVisible();
- await page.screenshot({path:'docs/screenshots/v2-trash.png'});
+ await page.screenshot({path:'.local/notes/screenshots/v2-trash.png'});
  console.log('PASS: real cross-folder drag with correct node parent, right-click rename, clickable folder breadcrumb, soft delete/restore in overlay');
 }finally{await app.close()}

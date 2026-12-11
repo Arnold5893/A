@@ -57,7 +57,7 @@ try{
   await expect(page.locator('.sidebar')).toHaveCount(1);
   await expect(page.locator('.topbar')).toHaveCount(1);
  }
- await page.screenshot({path:'docs/screenshots/workspace-root-folder-fixed.png'});
+ await page.screenshot({path:'.local/notes/screenshots/workspace-root-folder-fixed.png'});
  if(errors.length)throw new Error(errors.join('\n'));
  console.log('PASS: formatting is document-scoped; five immediate save/format/navigation cycles retain one workspace and no folder editor controls');
 }finally{await app.close()}

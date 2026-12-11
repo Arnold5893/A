@@ -10,6 +10,6 @@ try{
   const button=page.getByRole('button',{name,exact:true});await button.hover();const tip=page.getByRole('tooltip');await expect(tip).toHaveText(name);const a=await button.boundingBox(),b=await tip.boundingBox();
   if(Math.abs(a.x+a.width/2-b.x-b.width/2)>2||b.y+b.height>a.y||Math.abs(a.y-b.y-b.height-8)>2)throw new Error('Tooltip not directly above '+name+JSON.stringify({a,b}));
  }
- await page.screenshot({path:'docs/screenshots/records-header-tooltip-top.png'});
+ await page.screenshot({path:'.local/notes/screenshots/records-header-tooltip-top.png'});
  console.log('PASS: column header click opens existing menu without ellipsis; every records toolbar tooltip is centered 8px above its button');
 }finally{await app.close();}

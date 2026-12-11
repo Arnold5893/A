@@ -28,14 +28,14 @@ try{
  await page.getByText('习惯',{exact:true}).locator('..').getByRole('checkbox').uncheck();
  await expect(page.locator('.record-table tbody tr')).toHaveCount(1);
  await page.keyboard.press('Escape');
- await page.screenshot({path:'docs/screenshots/v2-records.png'});
+ await page.screenshot({path:'.local/notes/screenshots/v2-records.png'});
  await page.getByRole('button',{name:'日历',exact:true}).first().click();
  await expect(page.locator('.calendar-weekdays span')).toHaveCount(7);
  await page.getByRole('button',{name:'下一时段',exact:true}).click();
  await page.getByRole('button',{name:'日',exact:true}).click();
  await page.getByRole('button',{name:'周',exact:true}).click();
  await page.getByRole('button',{name:'月',exact:true}).click();
- await page.screenshot({path:'docs/screenshots/v2-calendar.png'});
+ await page.screenshot({path:'.local/notes/screenshots/v2-calendar.png'});
  await page.getByRole('button',{name:'Today',exact:true}).click();
  const current=await page.evaluate(async()=>{const r=await window.aDesktop.request('ensureDaily',{date:new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())});return r.data.documentId});
  if(current!==initial)throw new Error('Today created duplicate document');
@@ -48,7 +48,7 @@ try{
  await page.getByRole('dialog',{name:'新建习惯',exact:true}).getByLabel('习惯名称').fill('维护卡片新定义');
  await page.getByRole('dialog',{name:'新建习惯',exact:true}).getByRole('button',{name:'保存',exact:true}).click();
  await expect(page.getByLabel('习惯名称')).toHaveCount(4);
- await page.screenshot({path:'docs/screenshots/v2-habits.png'});
+ await page.screenshot({path:'.local/notes/screenshots/v2-habits.png'});
  await app.close();app=await launch();
  const restored=await app.firstWindow();
  await restored.getByRole('button',{name:'总记录',exact:true}).first().click();

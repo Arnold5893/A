@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Tx } from '../db/index.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
-import { fail, walk } from './common.js';
+import { walk } from './common.js';
 import { syncReferences } from './documents.js';
 import { ensureDailyIn } from './daily.js';
-import { rescheduleTimestamp } from '../../../../packages/date/index.js';
 import { scopeWhere } from './scope.js';
 
 export interface Placement { documentId: string; groupId: string; groupAttrs: EditorNode['attrs']; index: number; node: EditorNode }
@@ -57,18 +56,4 @@ export async function relocateIn(tx: Tx, ownerId: string, task: { id: string; re
   }
   await tx.task.update({ where: { id: task.id }, data: { dailyDocumentId: documentId, calendarOverride: null, recordsOverride: null,...(date===null?{directCalendar:calendar,directRecords:records}:{}) } });
   return documentId;
-}
-export async function changePlanDateIn(tx: Tx, ownerId: string, documentId: string, date: string) {
-  const index = await tx.dailyPlanIndex.findFirst({ where: { ownerId, documentId } });
-  if (!index) fail('NOT_DAILY_PLAN', '普通文档没有每日计划日期');
-  if (index.recordDate === date) return;
-  if (await tx.dailyPlanIndex.findUnique({ where: { ownerId_recordDate: { ownerId, recordDate: date } } })) fail('DATE_CONFLICT', '目标日期已有每日计划，请选择其他日期', 409);
-  const tasks = await tx.task.findMany({ where: { ownerId, dailyDocumentId: documentId } });
-  // One document changes date as a unit; unrelated references are not moved.
-  await tx.dailyPlanIndex.update({ where: { ownerId_recordDate: { ownerId, recordDate: index.recordDate } }, data: { recordDate: date } });
-  const user=await tx.user.findUniqueOrThrow({where:{id:ownerId}});
-  for (const task of tasks) {
-    await tx.task.update({ where: { id: task.id }, data: { recordDate: date, scheduledStart: task.scheduledStart ? rescheduleTimestamp(task.scheduledStart,index.recordDate,date,user.timezone) : null, scheduledEnd: task.scheduledEnd ? rescheduleTimestamp(task.scheduledEnd,index.recordDate,date,user.timezone) : null, version: { increment: 1 } } });
-  }
-  await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
 }

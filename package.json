@@ -10,11 +10,11 @@
   },
   "scripts": {
     "dev:desktop": "node scripts/dev-desktop.mjs",
-    "dev:desktop:ui": "electron-vite dev --config apps/desktop/electron.vite.config.ts",
+    "dev:desktop:ui": "pnpm db:generate && electron-vite dev --config apps/desktop/electron.vite.config.ts",
     "dev:api": "tsx watch apps/api/src/server.ts",
-    "db:generate": "prisma generate --config apps/api/prisma.config.ts",
+    "db:generate": "pnpm db:generate:api && pnpm db:generate:local",
     "db:migrate": "prisma migrate deploy --config apps/api/prisma.config.ts",
-    "build:desktop": "electron-vite build --config apps/desktop/electron.vite.config.ts",
+    "build:desktop": "pnpm db:generate && electron-vite build --config apps/desktop/electron.vite.config.ts",
     "build:api": "tsc -p apps/api/tsconfig.build.json",
     "dist:win": "pnpm build:desktop && node scripts/licenses.mjs && electron-builder --config apps/desktop/electron-builder.yml --win --publish never && node scripts/package-source.mjs && node scripts/checksums.mjs",
     "typecheck": "tsc --noEmit",
@@ -32,7 +32,10 @@
     "db:shadow": "node scripts/create-shadow-db.mjs",
     "verify": "pnpm db:generate && pnpm typecheck && pnpm lint && pnpm test && pnpm check:contract && pnpm check:theme && pnpm check:secrets",
     "dist:linux": "pnpm build:desktop && node scripts/licenses.mjs && electron-builder --config apps/desktop/electron-builder.yml --linux --publish never && node scripts/package-source.mjs && node scripts/checksums.mjs",
-    "dist:mac": "pnpm build:desktop && node scripts/licenses.mjs && electron-builder --config apps/desktop/electron-builder.yml --mac --publish never && node scripts/package-source.mjs && node scripts/checksums.mjs"
+    "dist:mac": "pnpm build:desktop && node scripts/licenses.mjs && electron-builder --config apps/desktop/electron-builder.yml --mac --publish never && node scripts/package-source.mjs && node scripts/checksums.mjs",
+    "db:generate:local": "node scripts/generate-local-db.mjs",
+    "db:generate:api": "prisma generate --config apps/api/prisma.config.ts",
+    "test:local": "vitest run tests/unit/local-workspace.test.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -63,6 +66,7 @@
     "linkedom": "^0.18.12",
     "lucide-react": "^0.577.0",
     "mammoth": "^1.11.0",
+    "nodemailer": "^10.6.4",
     "pg": "^8.16.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -77,6 +81,7 @@
     "@tailwindcss/vite": "^4.1.0",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^24.10.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.15.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

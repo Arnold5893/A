@@ -12,4 +12,4 @@
 
 提交前运行 typecheck、lint、unit、integration 与相关桌面 E2E。界面变化检查 1366×768 与 1920×1080；输入法、安装包升级和卸载记录真实执行证据。不要以截图替代行为测试。
 
-依赖补丁锁进 pnpm-lock.yaml；更新说明同步到 docs/DEPENDENCIES.md。禁止引入未获授权的商业扩展或原产品闭源代码。Windows 图标可运行 `powershell -NoProfile -File scripts/create-icon.ps1` 从项目内图形重新生成。
+依赖补丁锁进 pnpm-lock.yaml；更新说明同步到 .local/notes/project-archive/DEPENDENCIES.md。禁止引入未获授权的商业扩展或原产品闭源代码。Windows 图标可运行 `powershell -NoProfile -File scripts/create-icon.ps1` 从项目内图形重新生成。

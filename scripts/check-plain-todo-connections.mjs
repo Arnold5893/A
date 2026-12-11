@@ -44,6 +44,6 @@ try{
  await page.locator('[data-node-id="'+node.id+'"]').click({button:'right'});toggle=page.locator('.context-card').getByRole('button',{name:'连接日历',exact:true});await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','false');
  await expect.poll(async()=>(await request('calendar')).some(t=>t.id===first.id)).toBe(false);await page.getByRole('button',{name:'恢复继承',exact:true}).click();await expect(toggle).toHaveAttribute('aria-pressed','true');await page.keyboard.press('Escape');
  await page.getByRole('main').getByRole('button',{name:'文档菜单',exact:true}).click();await expect(page.locator('.popover.menu').getByRole('button',{name:'日历',exact:true})).toHaveCount(0);await expect(page.locator('.popover.menu').getByRole('button',{name:'总记录',exact:true})).toHaveCount(0);await page.keyboard.press('Escape');
- await page.screenshot({path:'docs/screenshots/plain-todo-live-records.png'});
+ await page.screenshot({path:'.local/notes/screenshots/plain-todo-live-records.png'});
  console.log('PASS: UI-created plain todos stay plain, recursive right-click connection binds existing/new todos, text/completion/IDs/time retained, embedded records synchronize both directions without blur/focus loss, override/reset and disconnect work');
 }finally{await app.close();}

@@ -16,7 +16,7 @@ try{
  const columnFrom=await headers.first().locator('.column-grip').boundingBox(),columnTo=await headers.nth(1).boundingBox(),tableBounds=await page.locator('.record-table').boundingBox(),rowHandle=await rows.first().locator('.row-drag').boundingBox();
  if(columnFrom.y+columnFrom.height>tableBounds.y||rowHandle.x+rowHandle.width>tableBounds.x)throw new Error('Drag handles are inside the table');
  await page.mouse.move(columnFrom.x+columnFrom.width/2,columnFrom.y+columnFrom.height/2);await page.mouse.down();await page.mouse.move(columnTo.x+columnTo.width/2,columnTo.y+columnTo.height/2,{steps:14});
- await expect(page.locator('.record-table .column-selected')).toHaveCount(4);await page.screenshot({path:'docs/screenshots/records-whole-column-drag.png'});await page.mouse.up();
+ await expect(page.locator('.record-table .column-selected')).toHaveCount(4);await page.screenshot({path:'.local/notes/screenshots/records-whole-column-drag.png'});await page.mouse.up();
  await expect(headers.nth(1)).toHaveAttribute('data-column-id',columnBefore[0]);
  const handle=await rows.first().locator('.row-height-handle').first().boundingBox();
  if(!handle)throw new Error('Missing row resize handle');

@@ -2,16 +2,15 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { openEmailLogin } from './auth';
+import { openLocalWorkspace } from './auth';
 import type { DocumentDTO, BootstrapDTO } from '../../packages/contracts/index.js';
 const document = (page:Page)=>page.evaluate(async()=>{const boot=(await window.aDesktop!.request<{data:BootstrapDTO}>('bootstrap')).data;const id=boot.nodes.find(n=>n.planDate)!.id;return (await window.aDesktop!.request<{data:DocumentDTO}>('document',{id})).data;});
 test('无占位内容、输入自动同步、输入法草稿和习惯替换撤销',async()=>{
- const email=`autosave-${randomUUID()}@example.com`,password='Autosave-password-123';
- expect((await fetch('http://localhost:3101/api/auth/sign-up/email',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3101'},body:JSON.stringify({email,password,name:'自动保存验收',timezone:'Asia/Shanghai'})})).ok).toBe(true);
+
  const dir=resolve(`.local/autosave-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
  try{
-  const page=await app.firstWindow();await openEmailLogin(page);await page.getByLabel('邮箱',{exact:true}).fill(email);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();
+  const page=await app.firstWindow();await openLocalWorkspace(page);
   await expect(page.getByLabel('事项名称').first()).toBeVisible();await expect(page.getByLabel('新事项标题')).toHaveCount(0);await expect(page.getByPlaceholder('输入事项',{exact:true})).toHaveCount(0);await expect(page.getByLabel('空白事项')).toHaveCount(0);
   const original=await document(page),habit=original.tasks.find(t=>t.habitId)!;
   await page.locator(`[data-task-id="${habit.id}"] textarea.task-title`).press('Enter');

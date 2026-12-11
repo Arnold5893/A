@@ -1,3 +1,5 @@
+process.env.ALLOW_LEGACY_PRIVATE_API='true';
+process.env.ALLOW_PASSWORD_AUTH='true';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';

@@ -1,6 +1,9 @@
+import {planHabitIssues} from './habit-status.js';
+import {attachPlacement,detachPlacement,relocateIn} from './plan-placement.js';
+import {rescheduleTimestamp} from '../../../../packages/date/index.js';
 import { randomUUID } from 'node:crypto';
 import { transact, type Tx } from '../db/index.js';
-import { defaultDocumentName } from './filename-prefix.js';
+import {dailyPlanTitle} from '../../../../packages/date/daily-title.js';
 import { today } from '../../../../packages/date/index.js';
 import { createNodeIn, syncReferences } from './documents.js';
 import { activeNodeIds, fail, ownedNode } from './common.js';
@@ -19,18 +22,20 @@ export async function initialize(ownerId: string) {
     return tx.userSetting.upsert({ where: { ownerId }, create: { ownerId, dailyPlanFolderId: plan.id, initialized: true }, update: { dailyPlanFolderId: plan.id, initialized: true } });
   });
 }
-export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string) {
+export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string, allowPast=false) {
   await ownedNode(tx, ownerId, documentId);
   let doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId }, include: { groups: true } });
   const index=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId}});const planDate=index?.recordDate;
-  if (!doc.includeHabits || !planDate) return {added:0};
+  if (!doc.includeHabits || !planDate) return {added:0,issues:[]};
+  // 习惯定义只对“今天及以后”的计划生效，避免用当前定义改写从未生成过的历史日期。
+  if(!allowPast&&planDate<today((await tx.user.findUniqueOrThrow({where:{id:ownerId}})).timezone))return {added:0,issues:await planHabitIssues(tx,ownerId,documentId)};
   const habits = (await tx.habitDefinition.findMany({ where: { ownerId, enabled: true, deletedAt: null, activeFrom: { lte: planDate }, OR:[{activeUntil:null},{activeUntil:{gte:planDate}}] } })).filter(h=>(h.daysOfWeek as number[]).includes(new Date(`${planDate}T12:00:00Z`).getUTCDay()));
-  if(!habits.length)return {added:0};
+  if(!habits.length)return {added:0,issues:[]};
   const exclusionsBefore=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey:`document-habit-exclusions:${documentId}`}}});
   const excludedBefore=new Set((exclusionsBefore?.settings as {taskIds?:string[]}|undefined)?.taskIds??[]);
   const existingOccurrences=await tx.habitOccurrence.findMany({where:{ownerId,recordDate:planDate}});
   const existingTasks=await tx.task.findMany({where:{ownerId,id:{in:existingOccurrences.flatMap(o=>o.taskId?[o.taskId]:[])}}});
-  if(habits.every(h=>{const o=existingOccurrences.find(o=>o.habitId===h.id);if(!o)return false;const task=existingTasks.find(t=>t.id===o.taskId);return o.suppressed||!task||task.deletedAt||task.recordDate!==planDate||excludedBefore.has(task.id);}))return {added:0};
+  if(habits.every(h=>{const o=existingOccurrences.find(o=>o.habitId===h.id);if(!o)return false;const task=existingTasks.find(t=>t.id===o.taskId);return o.suppressed||!task||task.deletedAt||task.recordDate!==planDate||excludedBefore.has(task.id);}))return {added:0,issues:await planHabitIssues(tx,ownerId,documentId)};
   const recordGroups=new Set<string>();const findGroups=(node:EditorNode)=>{if(node.type==='recordGroup')recordGroups.add(String(node.attrs?.groupId));for(const child of node.content??[])findGroups(child);};findGroups(doc.content as unknown as EditorNode);
   let group = doc.groups.find(group=>recordGroups.has(group.id));
   if (!group) {
@@ -57,9 +62,9 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
       for (const name of habit.tags as string[]) { const tag = await tx.tag.upsert({ where: { ownerId_name: { ownerId, name } }, create: { ownerId, name }, update: {} }); await tx.taskTag.create({ data: { taskId: task.id, tagId: tag.id } }); }
     }
     if(occurrence.taskId&&excluded.has(occurrence.taskId))continue;
-    if (occurrence.taskId && !(await tx.documentTask.findUnique({ where: { documentId_taskId: { documentId, taskId: occurrence.taskId } } }))) {await insertReference(tx, ownerId, documentId, group.id, occurrence.taskId);await tx.task.updateMany({where:{id:occurrence.taskId,ownerId,dailyDocumentId:null},data:{dailyDocumentId:documentId}});added++;}
+    if (occurrence.taskId && !(await tx.documentTask.findUnique({ where: { documentId_taskId: { documentId, taskId: occurrence.taskId } } }))) {await insertReference(tx, ownerId, documentId, group.id, occurrence.taskId);await tx.task.updateMany({where:{id:occurrence.taskId,ownerId},data:{dailyDocumentId:documentId}});added++;}
   }
-  return {added};
+  return {added,issues:await planHabitIssues(tx,ownerId,documentId)};
 }
 
 async function removePlanHabitReferences(tx:Tx,ownerId:string,documentId:string,planDate:string){
@@ -91,7 +96,7 @@ export async function ensureDailyIn(tx:Tx,ownerId:string,date:string,folderId?:s
   if(index&&replaceDeleted&&!(await activeNodeIds(tx,ownerId)).has(index.documentId)){await tx.dailyPlanIndex.delete({where:{ownerId_recordDate:key}});index=null;}
   if(index){await ownedNode(tx,ownerId,index.documentId);}
   else{
-   const title=defaultDocumentName(null,date,folderSettings);
+   const title=dailyPlanTitle(date,['custom','date-custom'].includes(folderSettings.prefixMode)?folderSettings.prefixText:'');
    const document=await createNodeIn(tx,ownerId,{kind:'document',parentId:folder,title});
    await tx.document.update({where:{nodeId:document.id},data:{includeHabits:populateHabits,calendarBase:true,recordsBase:true,calendarDefault:true,recordsDefault:true}});
    await syncReferences(tx,ownerId,document.id,{type:'doc',content:[{type:'recordGroup',attrs:{nodeId:randomUUID(),groupId:randomUUID(),presentation:'todo'},content:[]},{type:'paragraph'}]});
@@ -114,9 +119,27 @@ export async function documentSettings(ownerId: string, id: string, input: { def
     const plan=input.includeHabits!==undefined?await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}}):null;
     if(input.includeHabits&&!plan)fail('NOT_DAILY_PLAN','普通文档不支持加入习惯，请在每日计划中操作');
     await tx.document.update({where:{nodeId:id},data:{...patch,version:{increment:1}}});
-    const habitChanges={added:0,removed:0};
+    const habitChanges:{added:number;removed:number;issues?:import('../../../../packages/contracts/index.js').HabitIssueDTO[]}={added:0,removed:0};
     if(input.includeHabits===false&&plan)habitChanges.removed=await removePlanHabitReferences(tx,ownerId,id,plan.recordDate);
-    if(input.includeHabits===true)habitChanges.added=(await ensureHabitsIn(tx,ownerId,id)).added;
+    if(input.includeHabits===true){const result=await ensureHabitsIn(tx,ownerId,id,true);habitChanges.added=result.added;habitChanges.issues=result.issues;}
     return { saved: true,habitChanges };
   });
+}
+
+/** Explicit repair only: reuse the original fact and preserve its time and comments. */
+export async function repairPlanHabit(ownerId:string,documentId:string,taskId:string){
+ return transact(ownerId,async tx=>{
+  await ownedNode(tx,ownerId,documentId);
+  const issue=(await planHabitIssues(tx,ownerId,documentId)).find(item=>item.taskId===taskId);
+  if(!issue?.canRepair)fail('HABIT_REPAIR_UNAVAILABLE','该习惯已变化或已正常改期，请刷新后核对');
+  const task=await tx.task.findFirst({where:{id:taskId,ownerId,deletedAt:null}});if(!task)fail('NOT_FOUND','原习惯事项不存在');
+  const user=await tx.user.findUniqueOrThrow({where:{id:ownerId}});
+  if(task.recordDate!==issue.date)await relocateIn(tx,ownerId,task,issue.date);
+  else{
+   if(task.dailyDocumentId&&task.dailyDocumentId!==documentId)await detachPlacement(tx,ownerId,task.id,task.dailyDocumentId);
+   await attachPlacement(tx,ownerId,documentId,task.id);
+  }
+  await tx.task.update({where:{id:task.id},data:{recordDate:issue.date,dailyDocumentId:documentId,scheduledStart:task.scheduledStart?rescheduleTimestamp(task.scheduledStart,task.recordDate??issue.date,issue.date,user.timezone):null,scheduledEnd:task.scheduledEnd?rescheduleTimestamp(task.scheduledEnd,task.recordDate??issue.date,issue.date,user.timezone):null,version:{increment:1}}});
+  return {repaired:true,taskId:task.id};
+ });
 }

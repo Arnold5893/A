@@ -131,3 +131,54 @@ jobs:
       # 改了 schema 忘记 migrate 会在这里失败
       - name: 迁移漂移检查
         run: pnpm check:migrations
+
+  cloud-tests:
+    name: 云端权限与共享恢复
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://daylight:daylight_local@127.0.0.1:5432/daylight_test
+      TEST_DATABASE_URL: postgresql://daylight:daylight_local@127.0.0.1:5432/daylight_test
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: daylight
+          POSTGRES_PASSWORD: daylight_local
+          POSTGRES_DB: daylight_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U daylight -d daylight_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm db:migrate
+      - run: pnpm test:integration
+
+  desktop-offline:
+    name: Windows 离线桌面与备份恢复
+    runs-on: windows-latest
+    timeout-minutes: 20
+    # Deliberately no PostgreSQL service or local API.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec install-electron
+      - run: pnpm build:desktop
+      - run: pnpm test:desktop-e2e

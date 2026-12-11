@@ -111,10 +111,11 @@ it('跨框移动保留身份和附属属性，撤销恢复原框及顺序',async
  const {undoTaskMutation}=await import('../../apps/api/src/services/tasks.js');await undoTaskMutation(ownerId,moved.undoToken!);doc=await s.getDocument(ownerId,documentId);
  expect(doc.tasks.some(t=>t.id===task.id)).toBe(true);expect((await db.documentTask.findFirstOrThrow({where:{taskId:task.id}})).groupId).not.toBe(groupId);
 });
-it('修改计划所属日期只移动本计划事项，日期冲突回滚',async()=>{
- const {s,task,documentId}=await newTask('2098-09-01');await s.moveNode(ownerId,documentId,{planDate:'2098-09-02'});
- const {db}=await import('../../apps/api/src/db/index.js');expect((await db.task.findUniqueOrThrow({where:{id:task.id}})).recordDate).toBe('2098-09-02');
- await s.ensureDaily(ownerId,'2098-09-03');await expect(s.moveNode(ownerId,documentId,{planDate:'2098-09-03'})).rejects.toThrow('已有');expect((await s.getDocument(ownerId,documentId)).planDate).toBe('2098-09-02');
+it('每日计划日期固定，拒绝改期且原事项日期不变',async()=>{
+ const {s,task,documentId}=await newTask('2098-09-01');
+ await expect(s.moveNode(ownerId,documentId,{planDate:'2098-09-02'})).rejects.toThrow('日期固定');
+ expect((await s.getDocument(ownerId,documentId)).planDate).toBe('2098-09-01');
+ const {db}=await import('../../apps/api/src/db/index.js');expect((await db.task.findUniqueOrThrow({where:{id:task.id}})).recordDate).toBe('2098-09-01');
 });
 it('默认目标框优先，既有事项顺序保持，撤销不覆盖后续编辑',async()=>{
  const {s,task}=await newTask('2098-10-01');const b=await s.ensureDaily(ownerId,'2098-10-02');const doc=await s.getDocument(ownerId,b.documentId);const groupId=randomUUID();const content=structuredClone(doc.content) as unknown as EditorNode;content.content!.push({type:'recordGroup',attrs:{nodeId:randomUUID(),groupId}});

@@ -20,13 +20,13 @@ try{
   await button.click();await expect(button).toHaveAttribute('aria-pressed','true');
   if(await button.evaluate(el=>getComputedStyle(el).backgroundColor)==='rgba(0, 0, 0, 0)')throw new Error('Selected toggle has no background');
  }
- await page.screenshot({path:'docs/screenshots/document-menu-background-toggles.png'});await page.keyboard.press('Escape');
+ await page.screenshot({path:'.local/notes/screenshots/document-menu-background-toggles.png'});await page.keyboard.press('Escape');
  await page.getByLabel('文档正文',{exact:true}).locator(':scope > p').last().click({button:'right'});
  const context=page.locator('.context-card');
  for(const label of ['参与记录的待办','文档集合','总记录','转换为参与记录','转回普通内容'])await expect(context.getByRole('button',{name:label,exact:true})).toHaveCount(0);
  const items=context.locator('[data-no-tooltip]');if(await items.count()!==14)throw new Error('Unexpected insert options');
  for(let i=0;i<await items.count();i++){await items.nth(i).hover();await page.waitForTimeout(400);await expect(page.getByRole('tooltip')).toHaveCount(0);await expect(items.nth(i)).not.toHaveAttribute('title');}
- await page.screenshot({path:'docs/screenshots/compact-insert-menu.png'});await page.keyboard.press('Escape');
+ await page.screenshot({path:'.local/notes/screenshots/compact-insert-menu.png'});await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'收起侧栏',exact:true}).hover();await expect(page.getByRole('tooltip')).toBeVisible();
  const final=await request('document',{id});if(final.tasks.length!==count||final.tasks.some(t=>!original.tasks.some(o=>o.id===t.id)))throw new Error('Menu changes replaced existing records');
  console.log('PASS: background-only toggles persist real connection/habit state, removed insert entries, all insert hover tips suppressed, other tooltips and existing task identities retained');

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const contractsFile = resolve(root, 'packages/contracts/index.ts');
-const routesFile = resolve(root, 'apps/api/src/routes/index.ts');
+const routesFile = resolve(root, 'apps/api/src/routes/business.ts');
 
 const contracts = readFileSync(contractsFile, 'utf8');
 const routes = readFileSync(routesFile, 'utf8');

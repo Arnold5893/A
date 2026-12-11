@@ -2,20 +2,17 @@ import { test, expect, _electron as electron } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { openEmailLogin } from './auth';
+import { openLocalWorkspace } from './auth';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR4nO3NMQ0AAAgDsElGClKQiAw4mvRvqudExGKxWCwWi8VisVj8N14ah+lqjfdamwAAAABJRU5ErkJggg==';
 test('每日计划与普通文档均支持图片，粘贴拖入、撤销、保存重开', async () => {
-  const email = `images-${randomUUID()}@example.com`, password = 'Images-password-123';
-  const signup = await fetch('http://localhost:3101/api/auth/sign-up/email', {method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3101'},body:JSON.stringify({email,password,name:'图片验收',timezone:'Asia/Shanghai'})});
-  expect(signup.ok).toBe(true);
+
   const dir = resolve(`.local/images-${randomUUID()}`); await mkdir(dir,{recursive:true});
   await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
   const app = await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
   try {
-    const page = await app.firstWindow(); await openEmailLogin(page);
-    await page.getByLabel('邮箱',{exact:true}).fill(email); await page.getByLabel('密码',{exact:true}).fill(password);
-    await page.getByRole('button',{name:'登录',exact:true}).click();
+    const page = await app.firstWindow(); await openLocalWorkspace(page);
+
     const images = page.locator('.prose-editor img.document-image');
     const save = async () => { await page.keyboard.press('Control+s'); await expect(page.getByText('已保存',{exact:true})).toBeVisible(); };
     const resize = async () => {
