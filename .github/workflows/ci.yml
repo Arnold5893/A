@@ -189,7 +189,7 @@ jobs:
       - run: pnpm exec install-electron
       - run: pnpm build:desktop
       # job 日志需要仓库管理权限才能通过 API 读取；失败时把摘要写进 Job Summary，
-      # 在 Actions 页面直接可见，便于排查无图形会话下的启动失败。
+      # 并把失败用例名以注解形式输出，这两处在 Actions 页面无需登录即可看到。
       - name: 桌面端离线 E2E
         shell: bash
         run: |
@@ -202,7 +202,11 @@ jobs:
               echo '```'
               tail -n 60 e2e.log
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+            echo "::error::E2E_EXIT=${STATUS} LOG_LINES=$(wc -l < e2e.log 2>/dev/null || echo 0)"
+            grep -m 6 -E "Error:|^ +[0-9]+\) |^ +[0-9]+ (failed|passed)|›" e2e.log 2>/dev/null \
+              | tr -d '\r' | sed -e 's/%/%25/g' -e 's/:/%3A/g' | cut -c1-250 \
+              | while IFS= read -r line; do echo "::error::${line}"; done
           fi
           exit "$STATUS"
 
