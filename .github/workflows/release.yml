@@ -109,6 +109,13 @@ jobs:
         run: |
           cd artifacts
           ls -la
+          # GitHub 上传资产时会把文件名里的空格转成点号。这里先统一重命名，
+          # 让 SHA256SUMS.txt 记录的文件名与 Assets 里的一致，用户可直接核对。
+          for f in *.exe *.dmg *.zip *.AppImage *.deb; do
+            [ -f "$f" ] || continue
+            normalized="${f// /.}"
+            [ "$f" = "$normalized" ] || mv "$f" "$normalized"
+          done
           # 各平台 SHA256SUMS 合并成一份，按文件名排序
           if ls *.dmg *.exe *.AppImage *.deb *.zip >/dev/null 2>&1; then
             sha256sum *.dmg *.exe *.AppImage *.deb *.zip 2>/dev/null | sort -k2 > SHA256SUMS.txt || true
@@ -132,7 +139,7 @@ jobs:
 
             | 平台 | 文件 |
             | --- | --- |
-            | Windows x64 | `A Setup *.exe`（NSIS 安装程序） |
+            | Windows x64 | `A.Setup.*.exe`（NSIS 安装程序） |
             | macOS | `A-*.dmg` / `A-*.zip`（未签名，首次打开需右键 → 打开） |
             | Linux x64 | `A-*.AppImage` / `A-*.deb` |
             | 源码 | `A-*-source.zip` |
