@@ -7,8 +7,8 @@ export async function importDocument(ownerId: string, raw: unknown) {
   const input = importInput.parse(raw); const content = validateContent(input.content, true);
   return transact(ownerId, async tx => {
     const prior = await tx.importReceipt.findUnique({ where: { ownerId_clientImportId: { ownerId, clientImportId: input.clientImportId } } }); if (prior) return prior;
-    let title = input.title; let suffix = 1;
-    while (await tx.node.findFirst({ where: { ownerId, parentId: input.targetFolderId, title, deletedAt: null } })) title = `${input.title}（${++suffix}）`;
+    let title = input.title.trim()||'未命名文档'; let suffix = 1;
+    while (await tx.node.findFirst({ where: { ownerId, parentId: input.targetFolderId, title, deletedAt: null } })) { const suffixText=`（${++suffix}）`; title = `${title.slice(0,500-suffixText.length)}${suffixText}`; }
     const node = await createNodeIn(tx, ownerId, { kind: 'document', parentId: input.targetFolderId, title });
     await tx.document.update({ where: { nodeId: node.id }, data: { content: json(content), importMetadata: json({ sourceName: input.sourceName, sourceFormat: input.sourceFormat, converterVersion: input.converterVersion, warnings: input.warnings, importedAt: new Date().toISOString() }) } });
     return tx.importReceipt.create({ data: { ownerId, clientImportId: input.clientImportId, documentId: node.id } });

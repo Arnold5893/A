@@ -2,15 +2,14 @@ import {test,expect,_electron as electron,type Page} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {openEmailLogin} from './auth';
+import {openLocalWorkspace} from './auth';
 import {shiftDay} from '../../packages/date/index.js';
 
 async function fixture(){
- const email=`month-${randomUUID()}@example.com`,password='Calendar-password-123';
- const registration=await fetch('http://localhost:3101/api/auth/sign-up/email',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3101'},body:JSON.stringify({email,password,name:'月历验收',timezone:'Asia/Shanghai'})});expect(registration.ok).toBe(true);
+
  const dir=resolve(`.local/calendar-modes-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});const page=await app.firstWindow();
- await openEmailLogin(page);await page.getByLabel('邮箱',{exact:true}).fill(email);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await expect(page.getByLabel('事项名称').first()).toBeVisible();
+ await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
  await page.clock.setFixedTime(new Date('2026-12-03T04:00:00Z'));
  const seed=await page.evaluate(async()=>{
   type Task=import('../../packages/contracts/index.js').TaskDTO;
@@ -19,6 +18,8 @@ async function fixture(){
   // The renderer clock is pinned; pin habit eligibility too instead of using the API server date.
   for(const habit of await api<{id:string}[]>('habits'))await api('updateHabit',{id:habit.id,activeFrom:date});
   const doc=await api<{documentId:string}>('ensureDaily',{date});
+  // 历史日期只在明确补齐时带出习惯，这里显式补齐以固定测试夹具。
+  await api('ensureHabits',{id:doc.documentId});
   const tasks:Task[]=[];
   for(let i=0;i<15;i++){
    let task=await api<Task>('createTask',{title:`月历事项 ${String(i).padStart(2,'0')}`,recordDate:date,directCalendar:true,directRecords:true});
@@ -96,7 +97,6 @@ test('整周展开切换、滚动、Esc、模式持久化与拖拽改期',async(
  }finally{await app.close();}
 });
 
-
 test('事项使用加大字号，具体时间开关适用于两种模式并持久化',async()=>{
  const {app,page,date,tasks}=await fixture();
  try{
@@ -116,7 +116,6 @@ test('事项使用加大字号，具体时间开关适用于两种模式并持�
  }finally{await app.close();}
 });
 
-
 test('移除底部未安排日期与全部事项管理，保留无日期事项数据',async()=>{
  const {app,page}=await fixture();
  try{
@@ -128,7 +127,6 @@ test('移除底部未安排日期与全部事项管理，保留无日期事项�
   const retained=await page.evaluate(async id=>(await window.aDesktop!.request<{data:{title:string}}>('task',{id})).data,id);expect(retained.title).toBe('无日期事项保留');
  }finally{await app.close();}
 });
-
 
 test('习惯仅浅字标签，浮层底部新增，右击打开同日原计划',async()=>{
  const {app,page,date,source}=await fixture();

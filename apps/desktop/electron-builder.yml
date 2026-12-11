@@ -13,6 +13,9 @@ files:
   - '!node_modules/**/*'
   - '!**/node_modules/**/*'
 asar: true
+extraResources:
+  - from: apps/desktop/resources/icon.png
+    to: icon.png
 # 注意：output 目录是 release/，打包时会被清理，
 # 所以第三方许可文件必须生成在 release/ 之外，避免 extraFiles 找不到。
 extraFiles:

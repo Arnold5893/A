@@ -117,6 +117,7 @@ async function refreshDurationCompletion(tx: Tx, ownerId: string, id: string) {
 export async function manualDuration(ownerId: string, taskId: string, raw: string) {
   return transact(ownerId, async tx => {
     const task = await ownedTask(tx, ownerId, taskId); if (task.entries.length > 1) fail('OPEN_SEGMENTS', '已有多段用时，请在详情中编辑');
+    if(task.entries.some(entry=>entry.startedAt||entry.endedAt))fail('OPEN_SEGMENTS','已按起止时间记录用时，请在详情中编辑或明确切换录入方式');
     const numeric = raw.trim() === '' ? null : Number(raw); if (numeric !== null && Number.isFinite(numeric) && numeric < 0) fail('BAD_DURATION', '时长不能为负');
     if (raw.trim() === '') await tx.timeEntry.deleteMany({ where: { taskId, ownerId } });
     else { const data = { ownerId, taskId, durationSeconds: numeric !== null && Number.isFinite(numeric) ? numeric * 60 : null, rawText: numeric !== null && Number.isFinite(numeric) ? null : raw, source: 'manual-total', startedAt: null, endedAt: null }; if (task.entries[0]) await tx.timeEntry.update({ where: { id: task.entries[0].id }, data }); else await tx.timeEntry.create({ data }); }

@@ -16,7 +16,7 @@ try{
  const pick=async(value)=>{await page.locator('.today-date-control .date-trigger').click();await expect(page.locator('.date-picker').getByRole('button',{name:'清除',exact:true})).toHaveCount(0);await page.getByLabel('输入日期',{exact:true}).fill(value);await page.getByLabel('输入日期',{exact:true}).press('Enter');};
  const past=format(addDays(parseISO(date),-3),'yyyy-MM-dd');
  await pick(past);await expect(page.getByRole('heading',{name:'该日期还没有计划',exact:true})).toBeVisible();
- await expect(title()).toHaveCount(0);await page.screenshot({path:'docs/screenshots/today-date-empty.png'});
+ await expect(title()).toHaveCount(0);await page.screenshot({path:'.local/notes/screenshots/today-date-empty.png'});
  await page.getByRole('button',{name:'创建该日计划',exact:true}).click();await expect(title()).toBeVisible();
  const historical=await request('resolveToday',{date:past});
  await title().fill('改名不影响每日索引');await title().press('Enter');await expect(title()).not.toBeFocused();
@@ -35,7 +35,7 @@ try{
  await request('settings',{dailyPlanFolderId:folder.id});await page.reload();await expect(title()).toBeVisible();
 
  const switched=await request('resolveToday',{date});if(switched.documentId!==replacement.documentId)throw Error('Changing folder replaced the existing daily plan');const future=await request('resolveToday',{date:'2097-03-15',create:true});if((await request('bootstrap')).nodes.find(n=>n.id===future.documentId).parentId!==folder.id)throw Error('Daily folder not applied');
- await page.screenshot({path:'docs/screenshots/today-date-plan.png'});
+ await page.screenshot({path:'.local/notes/screenshots/today-date-plan.png'});
  // Simulate the renderer clock crossing local midnight; the target plan is real server data.
  const tomorrow=format(addDays(parseISO(date),1),'yyyy-MM-dd');const next=await request('resolveToday',{date:tomorrow,create:true});
  await page.clock.install({time:fromZonedTime(date+'T23:59:58',bootstrap.user.timezone)});

@@ -53,11 +53,12 @@ for (const file of tracked) {
   }
 }
 
-// 2. 扫描被跟踪的源码文件
+// 2. 扫描源码，包含本地新文件，避免未暂存实现漏检。
+const files = [...new Set([...tracked, ...execFileSync('git', ['ls-files','--others','--exclude-standard'], {cwd:root,encoding:'utf8'}).split(/\r?\n/).filter(Boolean)])];
 const SCANNABLE = /\.(ts|tsx|js|mjs|cjs|json|yml|yaml|md|sql|prisma)$/i;
 const SKIP = /^(node_modules|\.git|\.local|\.cache|out|dist|release)\//;
 
-for (const file of tracked) {
+for (const file of files) {
   if (!SCANNABLE.test(file) || SKIP.test(file)) continue;
   const abs = resolve(root, file);
   if (!existsSync(abs)) continue;
@@ -73,4 +74,4 @@ if (problems.length) {
   process.exit(1);
 }
 
-console.log(`敏感信息扫描通过：检查了 ${tracked.length} 个被跟踪文件。`);
+console.log(`敏感信息扫描通过：检查了 ${files.length} 个文件（含未跟踪新文件）。`);

@@ -18,12 +18,15 @@ export interface TaskDTO {
 }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
 export interface TodayDTO { documentId:string|null;reason:'deleted'|'missing'|null;restoreNodeIds:string[] }
-export interface DocumentDTO { nodeId: string; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[] }
+export interface HabitIssueDTO {habitId:string;title:string;taskId:string|null;kind:'moved'|'orphaned'|'unlinked'|'missing';date:string;executionDate:string|null;canRepair:boolean}
+export interface DocumentDTO { nodeId: string; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[];habitIssues?:HabitIssueDTO[] }
 export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; activeUntil?:string|null; daysOfWeek?:number[]; tags: string[] }
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
-export interface BootstrapDTO { user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
+export interface CloudStatus {user:UserDTO|null;enabled:boolean;paused:boolean;pending:boolean;pendingRevocations:number;lastPublished:string|null;error:string|null;serverUrl:string}
+export interface WorkspaceStatus {path:string;backupDirectory:string;lastBackup:string|null;error:string|null;unencrypted:true;sharingPaused:boolean}
+export interface BootstrapDTO { cloudUser?:UserDTO|null;user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
 export const taskPatch = z.object({
   targetDocumentId: id.optional(), targetGroupId: id.optional(), targetPosition: z.number().int().nonnegative().optional(),
   clientMutationId: id.optional(), confirmClearDate: z.boolean().optional(),
@@ -37,6 +40,8 @@ export const IMPORT_LIMITS = { batch: 20, bytes: 10 * 1024 * 1024, unpacked: 50 
 export interface ImportFile { fileRef: string; name: string; size: number }
 export interface ImportResult { clientImportId: string; fileRef: string; name: string; state: string; documentId?: string; error?: string; warnings?: string[] }
 export interface Bridge {
+  cloud: {status():Promise<CloudStatus>;sendCode(email:string):Promise<void>;verifyCode(email:string,otp:string):Promise<void>;start(takeover?:boolean,replaceCloud?:boolean):Promise<void>;sync():Promise<void>};
+  workspace: {status():Promise<WorkspaceStatus>;backup():Promise<WorkspaceStatus>;exportBackup():Promise<boolean>;chooseBackupDirectory():Promise<WorkspaceStatus>;restore(replace?:boolean):Promise<boolean>};
   config(): Promise<{ serverUrl: string }>;
   configure(serverUrl: string): Promise<void>;
   session(): Promise<UserDTO | null>;
@@ -49,6 +54,7 @@ export interface Bridge {
   editClipboard(action:'copy'|'cut'|'paste'|'pastePlain'):Promise<void>;
 }
 export const operations = {
+  cloudBootstrap:['GET','/cloud/bootstrap'],publisherState:['GET','/publisher'],bindPublisher:['POST','/publisher/bind'],publishSnapshot:['PUT','/publisher/snapshot'],
   restoreTask:['POST','/tasks/:id/restore'], undoTaskMutation:['POST','/task-mutations/:id/undo'],
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
@@ -56,7 +62,7 @@ export const operations = {
   folderSettings: ['PATCH', '/folders/:id/settings'],
   permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'],
   habitMaintenance: ['POST','/habits/maintenance-document'],
-  ensureDaily: ['POST', '/daily-plans/ensure'], ensureHabits: ['POST', '/documents/:id/habits/ensure'], habitOccurrences: ['GET', '/habit-occurrences'], habits: ['GET', '/habits'], createHabit: ['POST', '/habits'], updateHabit: ['PATCH', '/habits/:id'], reorderHabits: ['POST', '/habits/reorder'], suppressHabit: ['POST', '/habit-occurrences/:id/suppress'], restoreHabit: ['POST', '/habit-occurrences/:id/restore'],
+  ensureDaily: ['POST', '/daily-plans/ensure'], ensureHabits: ['POST', '/documents/:id/habits/ensure'], repairHabit:['POST','/documents/:id/habits/:taskId/repair'], habitOccurrences: ['GET', '/habit-occurrences'], habits: ['GET', '/habits'], createHabit: ['POST', '/habits'], updateHabit: ['PATCH', '/habits/:id'], reorderHabits: ['POST', '/habits/reorder'], suppressHabit: ['POST', '/habit-occurrences/:id/suppress'], restoreHabit: ['POST', '/habit-occurrences/:id/restore'],
   taskOptions: ['GET', '/tasks'], referenceTask: ['POST', '/documents/:id/reference-task'], createTask: ['POST', '/tasks'], updateTask: ['PATCH', '/tasks/:id'], deleteTask: ['DELETE', '/tasks/:id'], task: ['GET', '/tasks/:id'], addTime: ['POST', '/tasks/:id/time-entries'], updateTime: ['PATCH', '/tasks/:id/time-entries/:entryId'], deleteTime: ['DELETE', '/tasks/:id/time-entries/:entryId'], manualDuration: ['PUT', '/tasks/:id/manual-duration'],
   calendar: ['GET', '/calendar'], records: ['GET', '/records'], fields: ['GET', '/record-fields'], createField: ['POST', '/record-fields'], updateField: ['PATCH', '/record-fields/:id'], savePreference: ['PUT', '/view-preferences/:contextKey'], preference: ['GET', '/view-preferences/:contextKey'],
   tags: ['GET', '/tags'], createTag: ['POST', '/tags'], updateTag: ['PATCH', '/tags/:id'],

@@ -2,14 +2,13 @@ import { test, expect, _electron as electron } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { openEmailLogin } from './auth';
+import { openLocalWorkspace } from './auth';
 test('画廊保持大卡片与固定字号，窄窗口自动换列',async()=>{
- const email=`delete-${randomUUID()}@example.com`,password='Delete-password-123';
- const registered=await fetch('http://localhost:3101/api/auth/sign-up/email',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3101'},body:JSON.stringify({email,password,name:'删除验收',timezone:'Asia/Shanghai'})});expect(registered.ok).toBe(true);
+
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir,...(process.env.A_TEST_RENDERER_URL?{ELECTRON_RENDERER_URL:process.env.A_TEST_RENDERER_URL}:{})}});
  try{
-  const page=await app.firstWindow();await openEmailLogin(page);await page.getByLabel('邮箱',{exact:true}).fill(email);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
   await page.evaluate(async()=>{const boot=(await window.aDesktop!.request<{data:import('../../packages/contracts/index.js').BootstrapDTO}>('bootstrap',{})).data;const folder=boot.nodes.find(n=>n.kind==='folder'&&n.title==='文档')!;for(let i=0;i<4;i++)await window.aDesktop!.request('createNode',{kind:'document',parentId:folder.id,title:`画廊阅读验证 ${i+1}`});});
   await page.reload();await page.locator('.file-tree .tree-label').filter({hasText:/^文档$/}).click({button:'right'});await page.getByRole('button',{name:'打开文件夹总览',exact:true}).click();await expect(page.locator('.gallery-card')).toHaveCount(4);
   const measurements=[];

@@ -1,3 +1,4 @@
+import {userFacingError} from '../../../../../packages/contracts/user-error.js';
 import { forwardRef, useId, useState, type ReactNode, type ComponentPropsWithoutRef } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
@@ -16,7 +17,7 @@ export function DatePicker({value,onChange,zone,placeholder='添加日期',disab
  return<Popover.Root open={open} onOpenChange={v=>{setOpen(v);if(v){setInput(value??'');setError('');}}}><Popover.Trigger asChild><button type="button" disabled={disabled} aria-label={label} className={`date-trigger ${!value?'muted':''}`}><CalendarDays size={15}/>{value??placeholder}</button></Popover.Trigger><Popover.Portal><Popover.Content className={`popover date-picker ${allowTextInput?'':'calendar-only'}`} sideOffset={6} align="start">{allowTextInput&&<><input aria-label="输入日期" aria-invalid={!!error} aria-describedby={error?feedbackId:undefined} value={input} placeholder="YYYY-MM-DD" onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)try{choose(dateOnly(input));}catch(err){setError((err as Error).message);}}}/><FieldFeedback id={feedbackId} message={error}/></>}<CalendarPanel value={value} zone={zone} onChange={choose}/><div className="date-footer"><button onClick={()=>choose(today(zone))}>今天</button>{clearable&&<button onClick={()=>choose(null)}>清除</button>}</div></Popover.Content></Popover.Portal></Popover.Root>;
 }
 export function Empty({children}:{children:ReactNode}){return<div className="empty-state">{children}</div>;}
-export function LoadState({error,retry}:{error?:Error|null;retry?:()=>void}){return error?<div className="load-state error">{error.message}<button className="button" onClick={retry}>重试</button></div>:<div className="skeleton"><i/><i/><i/></div>;}
+export function LoadState({error,retry}:{error?:Error|null;retry?:()=>void}){return error?<div className="load-state error">{userFacingError(error)}<button className="button" onClick={retry}>重试</button></div>:<div className="skeleton"><i/><i/><i/></div>;}
 export function Field({label,children}:{label:string;children:ReactNode}){return<label className="form-field"><span>{label}</span>{children}</label>;}
 
 export function FieldFeedback({message,id,className=''}:{message?:string;id?:string;className?:string}){return <div id={id} className={`field-feedback ${className}`.trim()} role={message?'alert':undefined} data-empty={!message||undefined}>{message||'\u00a0'}</div>;}

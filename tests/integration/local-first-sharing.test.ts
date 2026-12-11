@@ -1,0 +1,46 @@
+import {it,expect,vi} from 'vitest';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import type {FastifyInstance} from 'fastify';
+import type {Operation,TaskDTO} from '../../packages/contracts/index.js';
+import {LocalWorkspace} from '../../apps/desktop/src/main/local/workspace.js';
+const state=vi.hoisted(()=>({directory:'',codes:new Map<string,string>(),online:true,server:undefined as FastifyInstance|undefined,workspace:undefined as LocalWorkspace|undefined}));
+vi.mock('electron',()=>({app:{getPath:()=>state.directory},safeStorage:{isAsyncEncryptionAvailable:async()=>true,encryptStringAsync:async(value:string)=>Buffer.from(value),decryptStringAsync:async(value:Buffer)=>({result:value.toString(),shouldReEncrypt:false})}}));
+vi.mock('../../apps/api/src/auth/mail.js',()=>({sendLoginCode:async(email:string,code:string)=>{state.codes.set(email,code);}}));
+vi.mock('../../apps/desktop/src/main/local/client.js',()=>({openLocal:async()=>{},local:async(operation:string,input:Record<string,unknown>={})=>state.workspace!.serial(async()=>{const w=state.workspace!;switch(operation){case'user':return w.user();case'request':return w.request(input.operation as Operation,input.input as Record<string,unknown>);case'meta.get':return w.meta(String(input.key));case'meta.set':return w.setMeta(String(input.key),String(input.value));case'projection':return w.projection();case'revision':return w.sharingRevision();default:throw Error(operation);}})}));
+vi.mock('../../apps/desktop/src/main/fetch-service.js',()=>({fetchService:async(url:string,init:RequestInit)=>{if(!state.online)return new Response(JSON.stringify({message:'维护中'}),{status:503});const input=new URL(url);const response=await state.server!.inject({method:init.method as 'GET'|'POST'|'PUT'|'DELETE',url:input.pathname+input.search,headers:init.headers as Record<string,string>,...(init.body?{payload:String(init.body)}:{})});return new Response(response.body,{status:response.statusCode,headers:response.headers as Record<string,string>});}}));
+it('OTP registers only cloud identity; outage preserves offline writes and automatic retry republishes; revoke survives outage',async()=>{
+ const url=process.env.TEST_DATABASE_URL??'postgresql://daylight:daylight_local@localhost:5432/daylight_test';if(!new URL(url).pathname.endsWith('_test'))throw Error('Only test databases');
+ process.env.DATABASE_URL=url;process.env.ALLOW_PASSWORD_AUTH='false';process.env.ALLOW_LEGACY_PRIVATE_API='false';process.env.BETTER_AUTH_SECRET='local-first-test-secret-at-least-32-characters';process.env.BETTER_AUTH_URL='http://localhost:3001';
+ state.directory=await mkdtemp(join(tmpdir(),'a-sharing-'));state.workspace=new LocalWorkspace(join(state.directory,'space'));await state.workspace.open();
+ const {buildServer}=await import('../../apps/api/src/server.js');state.server=await buildServer({rateLimitMax:10000});await state.server.ready();
+ const transport=await import('../../apps/desktop/src/main/cloud-transport.js');const {db}=await import('../../apps/api/src/db/index.js');
+ try{
+  await transport.initializeTransport();const localIdentity=await transport.session();expect(localIdentity?.email).toBe('');
+  await transport.request('bootstrap');const created=await transport.request('createTask',{title:'共享前的本地记录',recordDate:'2026-12-07',directRecords:true}) as {data:TaskDTO};created.data=(await transport.request('updateTask',{id:created.data.id,expectedVersion:created.data.version,reflection:'![共享图片](data:image/png;base64,iVBORw0KGgo=)'}) as {data:TaskDTO}).data;
+  await transport.configure('http://localhost:3001');const email=`otp-${randomUUID()}@example.com`;await transport.sendCode(email);const otp=state.codes.get(email)!;expect(otp).toMatch(/^\d{6}$/);await transport.verifyCode(email,otp);expect((await transport.session())?.id).toBe(localIdentity?.id);
+  const cloud=(await transport.cloudStatus()).user!;expect(cloud.email).toBe(email);expect((await db.user.findUniqueOrThrow({where:{id:cloud.id}})).emailVerified).toBe(true);
+  await expect(transport.verifyCode(email,otp)).rejects.toThrow();
+  await transport.startSharing();expect((await db.publishedSpace.findUniqueOrThrow({where:{ownerId:cloud.id}})).snapshot).toMatchObject({tasks:[{title:'共享前的本地记录'}]});
+  const oldExport=join(state.directory,'old-export.json');await writeFile(oldExport,await state.workspace.serial(()=>state.workspace!.exportJSON()));
+  state.online=false;await transport.request('updateTask',{id:created.data.id,title:'停机期间保存',expectedVersion:created.data.version});await expect(transport.synchronize()).rejects.toThrow();expect((await transport.request('task',{id:created.data.id}) as {data:TaskDTO}).data.title).toBe('停机期间保存');expect((await transport.cloudStatus()).error).toBeTruthy();
+  state.online=true;
+  // Real background interval: no manual retry and no repeat share action.
+  await expect.poll(async()=>(await db.publishedSpace.findUniqueOrThrow({where:{ownerId:cloud.id}})).snapshot,{timeout:45000,interval:500}).toMatchObject({tasks:[{title:'停机期间保存'}]});
+  const friendEmail=`friend-${randomUUID()}@example.com`;const authRequest=async(path:string,payload:unknown)=>state.server!.inject({method:'POST',url:'/api/auth/'+path,headers:{'content-type':'application/json',origin:'http://localhost:3001'},payload:JSON.stringify(payload)});
+  expect((await authRequest('email-otp/send-verification-otp',{email:friendEmail,type:'sign-in'})).statusCode).toBe(200);const friendLogin=await authRequest('sign-in/email-otp',{email:friendEmail,otp:state.codes.get(friendEmail),name:'读取者'});expect(friendLogin.statusCode).toBe(200);const friendToken=String(friendLogin.headers['set-auth-token']);
+  const grant=(await transport.request('share',{email:friendEmail}) as {data:{id:string}}).data;
+  const shared=await state.server.inject({method:'GET',url:`/api/v1/shared/${cloud.id}/records`,headers:{authorization:`Bearer ${friendToken}`}});expect(shared.statusCode).toBe(200);expect(shared.json().data[0].title).toBe('停机期间保存');expect(shared.json().data[0].reflectionComplete).toBe(false);expect(shared.json().data[0].reflection).not.toContain('base64');const detail=await state.server.inject({method:'GET',url:`/api/v1/shared/${cloud.id}/tasks/${created.data.id}`,headers:{authorization:`Bearer ${friendToken}`}});expect(detail.json().data.reflection).toContain('data:image/png;base64,');
+  const comment=await state.server.inject({method:'POST',url:`/api/v1/record-tasks/${created.data.id}/comments`,headers:{authorization:`Bearer ${friendToken}`,'content-type':'application/json'},payload:JSON.stringify({sharedOwnerId:cloud.id,body:'共享讨论',clientMutationId:randomUUID()})});expect(comment.statusCode,comment.body).toBe(200);
+  await transport.request('comment',{id:created.data.id,body:'仅本地的评论',clientMutationId:randomUUID()});
+  const discussion=await transport.request('comments',{id:created.data.id,scope:'shared',sharedOwnerId:cloud.id}) as {data:{body:string}[]};expect(discussion.data.map(c=>c.body)).toEqual(['共享讨论']);expect((await transport.request('comments',{id:created.data.id}) as {data:{body:string}[]}).data.map(c=>c.body)).toEqual(['仅本地的评论']);
+  state.online=false;const revoked=await transport.request('revokeShare',{id:grant.id}) as {data:{pending:boolean}};expect(revoked.data.pending).toBe(true);expect((await db.shareGrant.findUniqueOrThrow({where:{id:grant.id}})).revokedAt).toBeNull();state.online=true;await transport.synchronize();expect((await db.shareGrant.findUniqueOrThrow({where:{id:grant.id}})).revokedAt).not.toBeNull();
+  expect((await state.server.inject({method:'GET',url:`/api/v1/shared/${cloud.id}/records`,headers:{authorization:`Bearer ${friendToken}`}})).statusCode).toBe(403);
+  const instance=await db.serverIdentity.findUniqueOrThrow({where:{id:'instance'}});await db.serverIdentity.update({where:{id:'instance'},data:{value:randomUUID()}});await expect(transport.synchronize()).rejects.toThrow('服务数据或发布绑定已变化');expect((await transport.cloudStatus()).paused).toBe(true);await db.serverIdentity.update({where:{id:'instance'},data:{value:instance.value}});
+  await state.workspace.serial(async()=>state.workspace!.setMeta('sharingPaused','true'));const prior=(await db.publishedSpace.findUniqueOrThrow({where:{ownerId:cloud.id}})).revision;await transport.request('createTask',{title:'恢复后未确认的记录',directRecords:true});await transport.synchronize();expect((await db.publishedSpace.findUniqueOrThrow({where:{ownerId:cloud.id}})).revision).toBe(prior);
+  await state.workspace.serial(()=>state.workspace!.restore(oldExport));await expect(transport.startSharing()).rejects.toThrow('云端版本更新');expect((await db.publishedSpace.findUniqueOrThrow({where:{ownerId:cloud.id}})).revision).toBe(prior);
+  const stale=transport.request('shares').catch(e=>(e as Error).message);await transport.logout();expect(await stale).toContain('共享会话已变更');expect((await transport.cloudStatus()).user).toBeNull();expect((await transport.request('records',{limit:200}) as {data:TaskDTO[]}).data[0].title).toBe('共享前的本地记录');
+ }finally{await state.server.close();await state.workspace.close();await db.$disconnect();await rm(state.directory,{recursive:true,force:true});}
+},90000);

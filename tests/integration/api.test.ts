@@ -1,3 +1,5 @@
+process.env.ALLOW_LEGACY_PRIVATE_API='true';
+process.env.ALLOW_PASSWORD_AUTH='true';
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import { today } from '../../packages/date/index.js';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +12,7 @@ beforeAll(async()=>{
  const url=process.env.TEST_DATABASE_URL??'postgresql://daylight:daylight_local@localhost:5432/daylight_test';if(!new URL(url).pathname.endsWith('_test'))throw new Error('集成测试只允许 *_test 数据库');process.env.DATABASE_URL=url;process.env.BETTER_AUTH_SECRET='test-only-secret-at-least-32-characters-long';process.env.BETTER_AUTH_URL='http://localhost:3001';
  const {buildServer}=await import('../../apps/api/src/server.js');app=await buildServer();await app.ready();
  const signup=async(label:string)=>{const email=`user-${randomUUID()}@example.com`;const response=await app.inject({method:'POST',url:'/api/auth/sign-up/email',headers:{'content-type':'application/json',origin:'http://localhost:3001'},payload:JSON.stringify({email,password:'Test-password-123',name:label,timezone:'Asia/Shanghai'})});expect(response.statusCode,response.body).toBe(200);return{email,token:String(response.headers['set-auth-token']),id:response.json().user.id as string};};
- const owner=await signup('拥有者');const friend=await signup('朋友');ownerToken=owner.token;friendToken=friend.token;ownerId=owner.id;friendEmail=friend.email;
+ const owner=await signup('拥有者');const friend=await signup('朋友');ownerToken=owner.token;friendToken=friend.token;ownerId=owner.id;friendEmail=friend.email;const {db}=await import('../../apps/api/src/db/index.js');await db.user.updateMany({where:{id:{in:[owner.id,friend.id]}},data:{emailVerified:true}});
 },30000);
 afterAll(async()=>{await app?.close();const {db}=await import('../../apps/api/src/db/index.js');await db.$disconnect();});
 describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
@@ -100,16 +102,16 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   const imported=await request<{documentId:string}>('POST','/imports/documents',{clientImportId:randomUUID(),targetFolderId:folder.id,title:'导入原文件名',content:{type:'doc',content:[{type:'paragraph'}]},schemaVersion:1,sourceName:'导入原文件名.txt',sourceFormat:'txt',converterVersion:'1.0.0',warnings:[]});
   expect(imported.status).toBe(200);expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===imported.data.documentId)?.title).toBe('导入原文件名');
  });
- it('Today 每日索引和用户改名不受默认前缀变更影响',async()=>{
+ it('Today 每日索引和默认前缀变更不影响已有计划',async()=>{
   const b=(await request<BootstrapDTO>('GET','/bootstrap')).data;const folder=b.settings.dailyPlanFolderId!;
   await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'date',prefixText:''});
   const first=(await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2099-12-31'})).data;
   const initial=(await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.documentId)!;
   expect(initial.title).toBe('2099-12-31');
-  await request('PATCH',`/nodes/${first.documentId}`,{title:'我的今日计划'});
+  expect((await request('PATCH',`/nodes/${first.documentId}`,{title:'我的今日计划'})).status).toBe(400);
   await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'custom',prefixText:'计划'});
   expect((await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2099-12-31'})).data.documentId).toBe(first.documentId);
-  expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.documentId)?.title).toBe('我的今日计划');
+  expect((await request<BootstrapDTO>('GET','/bootstrap')).data.nodes.find(n=>n.id===first.documentId)?.title).toBe('2099-12-31');
   await request('PATCH',`/folders/${folder}/settings`,{prefixMode:'date',prefixText:''});
  });
  it('Today 固定每日入口：旧内容偏好无效，当天并发唯一，其他日期空态且不补历史',async()=>{

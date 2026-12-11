@@ -10,7 +10,7 @@ try{
  const measure=()=>page.evaluate(()=>{const title=document.querySelector('.page-title').getBoundingClientRect();const body=document.querySelector('.prose-editor');const p=body.querySelector(':scope > p').getBoundingClientRect();return {offset:p.top-title.bottom,blocks:[...body.children].map(el=>({type:el.getAttribute('data-type')||el.tagName,height:el.getBoundingClientRect().height,top:el.getBoundingClientRect().top-title.bottom}))};});
  await open('首行对照普通文档');const plain=await measure();
  await open('首行对照每日计划');const plan=await measure();console.log('First-line offsets:',JSON.stringify({plain,plan}));
- await page.screenshot({path:'docs/screenshots/plan-first-line.png'});
+ await page.screenshot({path:'.local/notes/screenshots/plan-first-line.png'});
  expect(Math.abs(plan.offset-plain.offset),'empty daily plan must not push first writing line down').toBeLessThanOrEqual(2);
  await page.getByLabel('文档正文',{exact:true}).locator(':scope > p').click({button:'right'});
  await expect(page.getByRole('button',{name:'删除待办组',exact:true})).toBeVisible();

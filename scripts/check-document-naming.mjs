@@ -18,7 +18,7 @@ try{
  await back();await page.locator('.folder-list-item.new').click();await check();
  await back();await page.locator('.folder-page').getByRole('button',{name:'新建',exact:true}).click();await page.getByRole('button',{name:'新建文档',exact:true}).click();await check();
  await back();await page.getByRole('button',{name:'列表',exact:true}).click();await page.getByRole('button',{name:'+ 新文档',exact:true}).click();await check();
- await page.screenshot({path:'docs/screenshots/date-only-document-name.png'});
+ await page.screenshot({path:'.local/notes/screenshots/date-only-document-name.png'});
  await page.getByRole('button',{name:'Today',exact:true}).click();await expect(title).toHaveValue(todayTitle);
  const after=await request('bootstrap');if(after.nodes.find(n=>n.id===today.id)?.title!==todayTitle)throw new Error('Manual documents changed Today');if(after.nodes.find(n=>n.id===createdIds[0])?.title!=='手动命名 · 未命名')throw new Error('Explicit title was overwritten');
  console.log('PASS: date-only naming from folder context, gallery, blank toolbar and list; distinct IDs, explicit rename and Today kept');

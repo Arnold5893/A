@@ -13,6 +13,6 @@ try{
  const sizes=await page.locator('.gallery-card').evaluateAll(cards=>cards.map(card=>{const c=card.getBoundingClientRect(),p=card.querySelector('.gallery-preview').getBoundingClientRect(),i=card.querySelector('.gallery-info').getBoundingClientRect();return{card:c.width,preview:p.width,info:i.width,height:c.height,previewHeight:p.height}}));
  for(const size of sizes)if(Math.abs(size.card-size.preview-2)>1||Math.abs(size.card-size.info-2)>1)throw new Error('Card content is not full width: '+JSON.stringify(sizes));
  if(new Set(sizes.map(s=>s.height)).size!==1)throw new Error('Unequal card heights');
- await page.screenshot({path:'docs/screenshots/gallery-layout-fixed.png'});
+ await page.screenshot({path:'.local/notes/screenshots/gallery-layout-fixed.png'});
  console.log('PASS: full-width preview/info, equal card heights, date metadata visible',sizes);
 }finally{await app.close()}

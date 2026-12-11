@@ -1,13 +1,27 @@
+import {userFacingError} from '../../../../../packages/contracts/user-error.js';
 import { createContext, useContext, useState } from 'react';
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BootstrapDTO, Bridge, Operation, TaskDTO, TreeNode } from '../../../../../packages/contracts/index.js';
+import {operations} from '../../../../../packages/contracts/index.js';
 declare global { interface Window { aDesktop?: Bridge } }
 export const queryClient = new QueryClient({defaultOptions:{queries:{retry:1,refetchOnWindowFocus:false},mutations:{retry:false}}});
-export const bridge=()=>{if(!window.aDesktop)throw new Error('请通过 A 桌面应用打开');return window.aDesktop;};
+export const bridge=()=>{if(!window.aDesktop)throw new Error('请通过 A 桌面应用打开');const desktop=window.aDesktop;return {...desktop,logout:async()=>{await desktop.logout();await clearCloudViews();},exportFile:async(...args:Parameters<Bridge['exportFile']>)=>{await flushAllChanges();return desktop.exportFile(...args);},workspace:{...desktop.workspace,exportBackup:async()=>{await flushAllChanges();return desktop.workspace.exportBackup();},backup:async()=>{await flushAllChanges();return desktop.workspace.backup();},restore:async(replace?:boolean)=>{await flushAllChanges();return desktop.workspace.restore(replace);}}};};
+const cloudQuery=(key:readonly unknown[])=>['sharedRecords','sharedTask','sharedFields','shares','cloud-status'].includes(String(key[0]))||key[0]==='fields'&&!!key[1]||key[0]==='comments'&&key[2]!=='local';
+async function clearCloudViews(){
+ await queryClient.cancelQueries({predicate:query=>cloudQuery(query.queryKey)});
+ queryClient.removeQueries({predicate:query=>cloudQuery(query.queryKey)});
+ queryClient.setQueryData<BootstrapDTO>(['bootstrap'],value=>value?{...value,cloudUser:undefined,sharedWithMe:[]}:value);
+ window.dispatchEvent(new Event('a:cloud-logout'));
+}
 export class ApiError extends Error {}
 const documentFlushers=new Map<string,()=>Promise<void>>();
 export function registerDocumentFlusher(id:string,flush:()=>Promise<void>){documentFlushers.set(id,flush);return()=>{documentFlushers.delete(id);};}
-export async function api<T>(operation:Operation,input:Record<string,unknown>={}):Promise<T>{const response=await bridge().request<{data:T}>(operation,input);return response.data;}
+const pendingApiWrites=new Set<Promise<unknown>>();const stateFlushers=new Set<()=>Promise<void>>();
+const navigationGuards=new Set<()=>boolean>();
+export function registerNavigationGuard(guard:()=>boolean){navigationGuards.add(guard);return()=>{navigationGuards.delete(guard);};}
+export function canLeaveView(){return [...navigationGuards].every(guard=>guard());}
+export function registerStateFlusher(flush:()=>Promise<void>){stateFlushers.add(flush);return()=>{stateFlushers.delete(flush);};}
+export async function api<T>(operation:Operation,input:Record<string,unknown>={}):Promise<T>{const job=bridge().request<{data:T}>(operation,input);const write=operations[operation][0]!=='GET';if(write)pendingApiWrites.add(job);try{return (await job).data;}finally{if(write)pendingApiWrites.delete(job);}}
 export async function openCreatedNode(node:TreeNode,navigate:(route:Route)=>void){
  const [bootstrap,document]=await Promise.all([api<BootstrapDTO>('bootstrap'),node.kind==='document'?api<import('../../../../../packages/contracts/index.js').DocumentDTO>('document',{id:node.id}):Promise.resolve(null)]);
  if(document)queryClient.setQueryData(['document',node.id],document);
@@ -19,6 +33,7 @@ export async function allTasks(operation:'calendar'|'records'|'sharedRecords',in
 export function cacheTasks(tasks:TaskDTO[]){for(const task of tasks){const current=queryClient.getQueryData<TaskDTO>(['task',task.id]);if(!current||task.version>=current.version)queryClient.setQueryData(['task',task.id],task.reflectionComplete===false&&current?.reflectionComplete!==false&&current?.version===task.version?{...task,reflection:current.reflection,reflectionComplete:current.reflectionComplete}:task);}}
 export function invalidate(){void queryClient.invalidateQueries({predicate:q=>q.queryKey[0]!=='task'});}
 const taskWrites=new Map<string,Promise<unknown>>();
+export async function flushAllChanges(){for(const flush of stateFlushers)await flush();for(const flush of documentFlushers.values())await flush();await Promise.all([...taskWrites.values()]);while(pendingApiWrites.size)await Promise.all([...pendingApiWrites]);}
 export async function patchTask(task:TaskDTO,patch:Record<string,unknown>){
  if(patch.title!==undefined&&typeof patch.title==='string'&&!patch.title.trim()){return queryClient.getQueryData<TaskDTO>(['task',task.id])??task;}
  if(patch.recordDate===null&&task.dailyDocumentId){if(!window.confirm('清除日期会将事项移出每日计划，已有记录会保留；之后可在总记录中查看或重新设置日期。是否继续？'))return task;patch={...patch,confirmClearDate:true};}
@@ -66,5 +81,5 @@ export type Route={kind:'today'|'calendar'|'records'|'analytics'|'habits'|'trash
 export interface AppContextValue { bootstrap:BootstrapDTO; route:Route; navigate:(route:Route)=>void; openTask:(task:TaskDTO,comments?:boolean,sharedOwner?:string)=>void; notify:(message:string)=>void; refresh:()=>Promise<unknown>; nodes:TreeNode[]; }
 export const AppContext=createContext<AppContextValue|null>(null);
 export function useApp(){const ctx=useContext(AppContext);if(!ctx)throw new Error('App context unavailable');return ctx;}
-export function useTask(initial:TaskDTO){const app=useApp();return useQuery({queryKey:['task',initial.id],queryFn:()=>api<TaskDTO>(app.route.kind==='shared'?'sharedTask':'task',app.route.kind==='shared'?{ownerId:app.route.id,id:initial.id}:{id:initial.id}),initialData:initial}).data;}
-export function useAction(){const {notify}=useApp();const [pending,setPending]=useState(false);const client=useQueryClient();const run=async<T,>(fn:()=>Promise<T>):Promise<T|undefined>=>{setPending(true);try{return await fn();}catch(e){notify(e instanceof Error?e.message:'操作失败');return undefined;}finally{setPending(false);}};return{run,pending,client};}
+export function useTask(initial:TaskDTO){const app=useApp();return useQuery({queryKey:app.route.kind==='shared'?['sharedTask',app.route.id,app.bootstrap.cloudUser?.id,initial.id]:['task',initial.id],queryFn:()=>api<TaskDTO>(app.route.kind==='shared'?'sharedTask':'task',app.route.kind==='shared'?{ownerId:app.route.id,id:initial.id}:{id:initial.id}),initialData:initial}).data;}
+export function useAction(){const {notify}=useApp();const [pending,setPending]=useState(false);const client=useQueryClient();const run=async<T,>(fn:()=>Promise<T>):Promise<T|undefined>=>{setPending(true);try{return await fn();}catch(e){notify(userFacingError(e));return undefined;}finally{setPending(false);}};return{run,pending,client};}

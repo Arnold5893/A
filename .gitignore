@@ -9,12 +9,11 @@ coverage/
 test-results/
 playwright-report/
 apps/api/generated/
+apps/desktop/generated/
 # Legacy Prisma output from before the generator path was moved
 apps/api/src/generated/
 .local/
 *.log
-界面交互原型_v0.5.html
-A_完整交互原型_v1.html
 A_执行PRD_v1_桌面版.md
 /docs/screenshots/
 

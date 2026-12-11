@@ -2,15 +2,14 @@ import {test,expect,_electron as electron} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {openEmailLogin} from './auth';
+import {openLocalWorkspace} from './auth';
 
 test('分钟标记、标签避让、并行分栏、局部聚合与分钟拖动',async()=>{
-  const email=`timegrid-${randomUUID()}@example.com`,password='Calendar-password-123';
-  const signup=await fetch('http://localhost:3101/api/auth/sign-up/email',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3101'},body:JSON.stringify({email,password,name:'时间布局验收',timezone:'Asia/Shanghai'})});expect(signup.ok).toBe(true);
+
   const dir=resolve(`.local/timegrid-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
   const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
   try{
-    const page=await app.firstWindow();await openEmailLogin(page);await page.getByLabel('邮箱',{exact:true}).fill(email);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await expect(page.getByLabel('文档标题')).toBeVisible();
+    const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
     await page.clock.setFixedTime(new Date('2026-12-04T04:00:00Z'));await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1500,950));
     const ids=await page.evaluate(async()=>{
       type Task=import('../../packages/contracts/index.js').TaskDTO;const api=async<T,>(op:import('../../packages/contracts/index.js').Operation,input:Record<string,unknown>)=>(await window.aDesktop!.request<{data:T}>(op,input)).data;
@@ -46,14 +45,14 @@ test('分钟标记、标签避让、并行分栏、局部聚合与分钟拖动',
     await expect.poll(async()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{scheduledEnd:string}}>('task',{id})).data.scheduledEnd,ids.parallelA)).toBe('2026-12-04T11:32:00.000Z');
     // The gesture intentionally suppresses clicks for 100ms to avoid opening after a resize.
     await page.waitForTimeout(120);await column.locator(`.time-label[data-task-id="${ids.shortA}"]`).click();await expect(page.getByRole('dialog',{name:'事项详情'})).toBeVisible();
-    await expect(page.getByLabel('开始时间',{exact:true})).toHaveValue('20:06');await expect(page.getByLabel('结束时间',{exact:true})).toHaveAttribute('step','60');await page.getByLabel('结束时间',{exact:true}).fill('20:08');await page.getByLabel('事项标题',{exact:true}).click();
+    await page.getByRole('button',{name:'编辑计划安排',exact:true}).click();const schedule=page.getByRole('dialog',{name:'计划安排',exact:true});await expect(schedule.getByLabel('计划开始',{exact:true})).toHaveValue('2026-12-04 20:06');await expect(schedule.getByLabel('计划结束',{exact:true})).toHaveAttribute('step','60');await schedule.getByLabel('计划结束',{exact:true}).fill('2026-12-04 20:08');await schedule.getByLabel('计划结束',{exact:true}).press('Tab');await schedule.getByRole('button',{name:'保存计划安排',exact:true}).click();
     await expect.poll(async()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{scheduledEnd:string}}>('task',{id})).data.scheduledEnd,ids.shortA)).toBe('2026-12-04T12:08:00.000Z');await page.getByLabel('关闭事项详情',{exact:true}).click();
     const box=(await column.boundingBox())!;await page.mouse.dblclick(box.x+box.width-9,box.y+1190*3);
     const create=page.getByRole('dialog',{name:'新建事项'});await expect(create).toBeVisible();await expect(page.getByLabel('新事项开始时间',{exact:true})).toHaveValue('19:50');await page.getByLabel('新事项名称').fill('分钟级新增');await page.getByLabel('新事项结束时间',{exact:true}).fill('19:51');await create.getByRole('button',{name:'创建',exact:true}).click();await expect(create).toHaveCount(0);
     await expect(column.locator('.time-real-marker[data-start-minute="1190"][data-end-minute="1191"]')).toHaveCount(1);
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1050,800));
     await expect.poll(async()=>page.locator('.time-grid-columns').evaluate(el=>el.getBoundingClientRect().width)).toBeLessThan(800);
-    const overflow=await column.locator('.time-label').evaluateAll(elements=>elements.some(el=>{const r=el.getBoundingClientRect(),parent=el.closest('.calendar-time-day-lane')!.getBoundingClientRect();return r.left<parent.left-1||r.right>parent.right+1;}));expect(overflow).toBe(false);
+    await expect.poll(()=>column.locator('.time-label').evaluateAll(elements=>elements.some(el=>{const r=el.getBoundingClientRect(),parent=el.closest('.calendar-time-day-lane')!.getBoundingClientRect();return r.left<parent.left-1||r.right>parent.right+1;}))).toBe(false);
     await page.screenshot({path:'test-results/time-grid-narrow.png'});
   }finally{await app.close();}
 });

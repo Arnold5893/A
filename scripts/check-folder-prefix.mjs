@@ -43,13 +43,13 @@ try{
  await row(folder.id).click({button:'right'});await page.getByRole('button',{name:'重命名',exact:true}).click();
  await input.fill('原位改名文件夹');await page.getByLabel('文档标题',{exact:true}).click();
  await expect(input).toHaveCount(0);await expect(row(folder.id)).toContainText('原位改名文件夹');
- await page.screenshot({path:'docs/screenshots/folder-prefix-inline-rename.png'});
+ await page.screenshot({path:'.local/notes/screenshots/folder-prefix-inline-rename.png'});
  await app.close();app=await launch();page=await app.firstWindow();
  await expect(page.getByRole('button',{name:'Today',exact:true})).toBeVisible({timeout:30000});
  await open({...folder,title:'原位改名文件夹'});
  await expect(page.getByRole('menuitemradio',{name:'日期加自定义',exact:true})).toHaveAttribute('aria-checked','true');
  await expect(page.getByLabel('自定义前缀',{exact:true})).toHaveValue('项目');
- await page.screenshot({path:'docs/screenshots/folder-prefix-menu.png'});
+ await page.screenshot({path:'.local/notes/screenshots/folder-prefix-menu.png'});
  const style=await page.locator('.hover-submenu-panel').evaluate(el=>{const s=getComputedStyle(el);return {border:s.borderColor,width:s.borderWidth,radius:s.borderRadius,outline:s.outlineStyle,shadow:s.boxShadow};});
  if(style.border!=='rgb(228, 231, 235)'||parseFloat(style.width)<=0||parseFloat(style.width)>1||style.radius!=='9px'||style.outline!=='none'||style.shadow==='none')throw new Error(JSON.stringify(style));
  await page.keyboard.press('Escape');

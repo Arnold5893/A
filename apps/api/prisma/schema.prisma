@@ -294,3 +294,17 @@ model DocumentMutation {
   createdAt DateTime @default(now())
   @@id([documentId, clientMutationId])
 }
+// Only the deliberately shared projection lives here; private workspace data stays local.
+model PublishedSpace {
+  ownerId String @id
+  workspaceId String @unique
+  deviceId String
+  generation String
+  revision Int @default(-1)
+  snapshot Json
+  updatedAt DateTime @updatedAt
+}
+model ServerIdentity {
+  id String @id
+  value String
+}

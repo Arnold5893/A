@@ -2,15 +2,14 @@ import {test,expect,_electron as electron} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {openEmailLogin} from './auth';
+import {openLocalWorkspace} from './auth';
 
 test('移除重复标题提示，删除习惯保留历史，截断标题仍可查看全文',async()=>{
-  const email=`habit-ui-${randomUUID()}@example.com`,password='Habit-password-123';
-  const signup=await fetch('http://localhost:3101/api/auth/sign-up/email',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3101'},body:JSON.stringify({email,password,name:'习惯界面验收',timezone:'Asia/Shanghai'})});expect(signup.ok).toBe(true);
+
   const dir=resolve(`.local/habit-ui-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
   const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
   try{
-    const page=await app.firstWindow();await openEmailLogin(page);await page.getByLabel('邮箱',{exact:true}).fill(email);await page.getByLabel('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await expect(page.getByLabel('文档标题')).toBeVisible();
+    const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
     const data=await page.evaluate(async()=>{
       type Task=import('../../packages/contracts/index.js').TaskDTO;type Boot=import('../../packages/contracts/index.js').BootstrapDTO;
       const api=async<T,>(op:import('../../packages/contracts/index.js').Operation,input:Record<string,unknown>={})=>(await window.aDesktop!.request<{data:T}>(op,input)).data;

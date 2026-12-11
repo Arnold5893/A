@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-export async function fetchService(url:string,init:RequestInit):Promise<Response>{
- const readable=(init.method??'GET')==='GET';const deadline=Date.now()+(readable?12000:20000);
+export async function fetchService(url:string,init:RequestInit,timeoutMs?:number):Promise<Response>{
+ const readable=(init.method??'GET')==='GET';const deadline=Date.now()+(timeoutMs??(readable?12000:20000));
  for(let attempt=0;;attempt++){
   try{
    const response=await fetch(url,{...init,signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});

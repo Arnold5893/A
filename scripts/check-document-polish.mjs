@@ -18,7 +18,7 @@ try{
  const row=page.locator('.edge-table .table-edge-row'),column=page.locator('.edge-table .table-edge-column');
  const tableBox=await table.boundingBox(),rowBox=await row.boundingBox(),columnBox=await column.boundingBox();
  if(Math.abs(rowBox.y-(tableBox.y+tableBox.height))>1||Math.abs(columnBox.x-(tableBox.x+tableBox.width))>1)throw new Error('Gap between table and edge controls '+JSON.stringify({tableBox,rowBox,columnBox}));
- await row.hover();await page.screenshot({path:'docs/screenshots/table-edge-flush.png'});await row.click();await expect(table.locator('tr')).toHaveCount(4);
+ await row.hover();await page.screenshot({path:'.local/notes/screenshots/table-edge-flush.png'});await row.click();await expect(table.locator('tr')).toHaveCount(4);
  await column.click();await expect(table.locator('tr').first().locator('th,td')).toHaveCount(4);
  await expect(table).toContainText('retained cell');await page.keyboard.press('Control+s');await expect(page.getByText('已保存',{exact:true})).toBeVisible();
  console.log('PASS: list new label and no underline, removed document actions, export kept, table edges flush, add row/column preserves content and saves');

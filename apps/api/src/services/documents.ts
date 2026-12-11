@@ -1,3 +1,4 @@
+import {planHabitIssues} from './habit-status.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { db, transact, type Tx } from '../db/index.js';
 import { activeNodeIds, emptyContent, fail, json, ownedNode, validateContent } from './common.js';
@@ -5,7 +6,6 @@ import { taskInclude, toDTO } from './scope.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
 import { defaultDocumentName } from './filename-prefix.js';
 import { syncTaskDeletionHistory } from './document-task-history.js';
-import { changePlanDateIn } from './plan-placement.js';
 import { syncPlanMembership } from './connections.js';
 import { today } from '../../../../packages/date/index.js';
 
@@ -98,7 +98,8 @@ export async function createNodeIn(tx: Tx, ownerId: string, input: { kind: strin
   if(input.kind==='document'&&!input.parentId){const folder=await tx.node.findFirst({where:{ownerId,kind:'folder',parentId:null,title:'文档',deletedAt:null}});if(!folder)fail('NO_FOLDER','请先创建或选择文件夹');input={...input,parentId:folder.id};}
   if (input.parentId && (await ownedNode(tx, ownerId, input.parentId)).kind !== 'folder') fail('NOT_FOLDER','只能在文件夹内创建内容');
   const folder = input.parentId ? await tx.folderSetting.findUnique({ where: { nodeId: input.parentId } }) : null;
-  const node = await tx.node.create({ data: { ownerId, kind: input.kind, parentId: input.parentId, title: input.title ?? (input.kind === 'folder' ? '新文件夹' : defaultDocumentName(null,today((await tx.user.findUniqueOrThrow({where:{id:ownerId}})).timezone),folder)), position: Date.now() } });
+  const title=input.title?.trim();
+  const node = await tx.node.create({ data: { ownerId, kind: input.kind, parentId: input.parentId, title: title || (input.kind === 'folder' ? '新文件夹' : defaultDocumentName(null,today((await tx.user.findUniqueOrThrow({where:{id:ownerId}})).timezone),folder)), position: Date.now() } });
   if (input.kind === 'folder') await tx.folderSetting.create({ data: { nodeId: node.id } });
   else {
     await tx.document.create({ data: { nodeId: node.id, content: json(emptyContent()) } });
@@ -111,7 +112,7 @@ export const getDocument=(ownerId:string,id:string)=>getDocumentIn(db,ownerId,id
 export async function getDocumentIn(tx:Tx,ownerId: string, id: string) {
   await ownedNode(tx, ownerId, id);
   const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: id }, include: { groups: true, references: { include: { task: { include: taskInclude } } } } });
-  const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}});const { references, ...rest } = doc; return { ...rest,calendarDefault:!!plan,recordsDefault:!!plan,groups:rest.groups.map(group=>({...group,calendarEnabled:!!plan,recordsEnabled:!!plan})), planDate:plan?.recordDate??null, tasks: await Promise.all(references.filter(r => !r.task.deletedAt).map(r => toDTO(tx, r.task))) };
+  const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}});const { references, ...rest } = doc; return { ...rest,calendarDefault:!!plan,recordsDefault:!!plan,groups:rest.groups.map(group=>({...group,calendarEnabled:!!plan,recordsEnabled:!!plan})), planDate:plan?.recordDate??null, habitIssues:await planHabitIssues(tx,ownerId,id), tasks: await Promise.all(references.filter(r => !r.task.deletedAt).map(r => toDTO(tx, r.task))) };
 }
 export async function saveDocument(ownerId: string, id: string, content: unknown, expectedVersion: number, clientMutationId?: string, deletedTaskIds:string[]=[]) {
   return transact(ownerId, async tx => {
@@ -156,7 +157,16 @@ export async function saveDocument(ownerId: string, id: string, content: unknown
 export async function moveNode(ownerId: string, id: string, patch: { title?: string; parentId?: string | null; position?: number; planDate?: string }) {
   return transact(ownerId, async tx => { const moving=await ownedNode(tx, ownerId, id);if(moving.kind==='document'&&patch.parentId===null)fail('NO_FOLDER','文档必须放入文件夹');
     if(patch.parentId&&(await ownedNode(tx,ownerId,patch.parentId)).kind!=='folder')fail('NOT_FOLDER','只能移动到文件夹');let p = patch.parentId; while (p) { if (p === id) fail('CYCLE', '不能移动到自身或子级'); const ancestor = await ownedNode(tx, ownerId, p); p = ancestor.parentId; }
-    const {planDate,...nodePatch}=patch;if(planDate)await changePlanDateIn(tx,ownerId,id,planDate);
+    const {planDate,...nodePatch}=patch;
+    if(planDate!==undefined)fail('FIXED_PLAN_DATE','每日计划日期固定，请通过 Today 日历打开或创建其他日期的计划');
+    if(nodePatch.title!==undefined){
+      const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId:id}});
+      if(plan)fail('FIXED_PLAN_TITLE','每日计划按日期命名，不支持修改说明');
+      const title=nodePatch.title.trim();
+      if(!title)fail('BAD_TITLE','名称不能为空');
+      if(title.length>500)fail('BAD_TITLE','标题不能超过 500 字');
+      nodePatch.title=title;
+    }
     const updated=await tx.node.update({where:{id},data:nodePatch});if(patch.parentId!==undefined)await syncPlanMembership(tx,ownerId,id);return updated;
   });
 }
@@ -168,7 +178,7 @@ export async function trashNode(ownerId: string, id: string, restore = false) {
 }
 export async function duplicateDocument(ownerId: string, id: string) {
   return transact(ownerId, async tx => { const node = await ownedNode(tx, ownerId, id); const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: id } });
-    const copy = await createNodeIn(tx, ownerId, { kind: 'document', parentId: node.parentId, title: `${node.title}（副本）` });
+    const copy = await createNodeIn(tx, ownerId, { kind: 'document', parentId: node.parentId, title: `${node.title.slice(0,496)}（副本）` });
     const source=structuredClone(doc.content) as unknown as EditorNode;
     const makeBody=async(n:EditorNode):Promise<void>=>{
       if(n.type==='recordGroup'){
