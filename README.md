@@ -4,17 +4,15 @@ A 帮你安排每天的计划、记录事项与习惯、整理资料，并在总
 
 ## 下载与安装
 
-**Windows x64 安装包：**[下载 A Setup 1.0.0.exe](release/A%20Setup%201.0.0.exe)
+**Windows x64 安装包：** [GitHub Releases](https://github.com/Arnold5893/A/releases/latest) 页面的 **Assets** 区域，文件名形如 `A Setup 1.0.0.exe`。
 
-本机安装包路径：
+下载后双击安装包，按向导选择安装位置；安装完成后从 Windows“开始菜单”打开 **A**。安装时也可以选择创建桌面快捷方式。应用不需要额外安装数据库、运行环境或本地服务。
+
+可用同页的 `SHA256SUMS.txt` 核对下载完整性，Windows 命令：
 
 ```text
-D:\projects\A\release\A Setup 1.0.0.exe
+certutil -hashfile "A Setup 1.0.0.exe" SHA256
 ```
-
-双击安装包，按向导选择安装位置；安装完成后从 Windows“开始”菜单打开 **A**。安装时也可以选择创建桌面快捷方式。应用不需要额外安装数据库、运行环境或本地服务。
-
-项目在线下载入口：[GitHub Releases](https://github.com/Arnold5893/A/releases)。在线安装包会放在该页面的 **Assets** 区域；当前可直接使用上方工作区中的安装包。
 
 安装包尚未进行代码签名，Windows 可能显示“未知发布者”。请先核对下载来源和文件名，再按系统提示继续。
 
