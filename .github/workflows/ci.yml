@@ -186,3 +186,16 @@ jobs:
       - run: pnpm exec install-electron
       - run: pnpm build:desktop
       - run: pnpm test:desktop-e2e
+
+      # runner 无图形会话，失败原因只能靠 trace 与断言上下文判断；产物对所有人可见，
+      # 不像 job 日志需要仓库管理权限。
+      - name: 上传 E2E 失败产物
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-failure
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
