@@ -173,6 +173,9 @@ jobs:
       # runner 没有可用的 GPU 与图形会话，Electron 需要软件渲染才能创建窗口。
       # 用例统一通过 launchApp 读取该变量，本地不设置即为默认参数。
       A_E2E_ARGS: --disable-gpu --no-sandbox --disable-dev-shm-usage
+      # 用例的时间夹具按 UTC+8 书写（与应用默认时区一致）；runner 默认 UTC，
+      # 会让计划安排、日历时间、当天记录等断言整体偏移 8 小时。
+      TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
