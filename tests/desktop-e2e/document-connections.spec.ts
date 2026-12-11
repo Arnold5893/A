@@ -1,11 +1,12 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {openLocalWorkspace} from './auth';
 test('移除全部计划连接开关，事项自动同步、删除和撤销',async()=>{
 
- const dir=resolve(`.local/doclink-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve(`.local/doclink-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await launchApp({userData:dir});
  try{const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
  const ids=await page.evaluate(async()=>{const folder=(await window.aDesktop!.request<{data:{id:string}}>('createNode',{kind:'folder',title:'连接验收'})).data;const doc=(await window.aDesktop!.request<{data:{id:string}}>('createNode',{kind:'document',parentId:folder.id,title:'普通文档标题'})).data;return{folder:folder.id,doc:doc.id};});await page.reload();await page.getByRole('button',{name:'展开 连接验收',exact:true}).click();const row=page.locator(`.file-tree [data-node-id="${ids.doc}"]`);
  for(let i=0;i<4;i++){await row.click({button:'right'});await expect(page.locator('.context-card')).toHaveCount(1);await expect(page.getByRole('button',{name:/^重命名/})).toBeVisible();await expect(page.getByRole('button',{name:/连接日历|连接总记录|恢复继承|恢复默认/})).toHaveCount(0);await page.keyboard.press('Escape');}

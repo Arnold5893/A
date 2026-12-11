@@ -1,11 +1,12 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {openLocalWorkspace} from './auth';
 test('柔和时间卡片、图文说明粘贴与筛选箭头无提示',async()=>{
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
- const dir=resolve(`.local/soft-ui-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve(`.local/soft-ui-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await launchApp({userData:dir});
  try{const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
  const taskId=await page.evaluate(async day=>{const task=(await window.aDesktop!.request<{data:import('../../packages/contracts/index.js').TaskDTO}>('createTask',{title:'时间图文验收',recordDate:`${day}`,directRecords:true,directCalendar:true})).data;await window.aDesktop!.request('updateTask',{id:task.id,expectedVersion:task.version,scheduledStart:`${day}T12:06:00.000Z`,scheduledEnd:`${day}T12:07:00.000Z`});return task.id;},day);await page.reload();const row=page.locator(`[data-task-id="${taskId}"]`);await expect(row).toBeVisible();await row.locator('textarea').click({button:'right'});await page.getByRole('button',{name:'编辑本次属性',exact:true}).click();await expect(page.getByLabel('本次开始时间')).toHaveCount(0);const notes=page.getByRole('textbox',{name:'事项说明',exact:true});await notes.fill('说明文字');
  await notes.evaluate(element=>{const canvas=document.createElement('canvas');canvas.width=240;canvas.height=120;const context=canvas.getContext('2d')!;context.fillStyle='#e9eef3';context.fillRect(0,0,240,120);context.fillStyle='#334155';context.font='20px sans-serif';context.fillText('Task note image',25,65);const bytes=Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0));const clipboard=new DataTransfer();clipboard.items.add(new File([bytes],'note.png',{type:'image/png'}));element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));});await expect(row.locator('.task-notes img')).toHaveCount(1);await page.keyboard.press('Control+z');await expect(row.locator('.task-notes img')).toHaveCount(0);await expect(row).toBeVisible();await page.keyboard.press('Control+y');await expect(row.locator('.task-notes img')).toHaveCount(1);

@@ -1,4 +1,5 @@
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect} from '@playwright/test';
+import {launchApp} from './launch';
 import { openLocalWorkspace } from './auth';
 import { resolve } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -6,7 +7,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { randomUUID } from 'node:crypto';
 test('Electron 本地界面：免账号 → 今天 → 日历 → 总记录 → 本地评论 → 导入与重启',async()=>{
  const nonce=randomUUID();const userData=resolve(`.local/e2e-${nonce}`);await mkdir(userData,{recursive:true});await Promise.all([userData].map(dir=>writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}))));
- const launch=(path:string)=>electron.launch({...(process.env.A_TEST_EXECUTABLE?{executablePath:resolve(process.env.A_TEST_EXECUTABLE),args:[]}:{args:[resolve('apps/desktop')]}),env:{...process.env,A_USER_DATA:path},timeout:30000});
+ const launch=(path:string)=>launchApp({userData:path,timeout:30000});
  let ownerClosed=false;const owner=await launch(userData);const page=await owner.firstWindow();const failures:string[]=[];page.on('pageerror',e=>failures.push(e.message));
 
  try{

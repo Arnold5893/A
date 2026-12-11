@@ -1,4 +1,5 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -7,7 +8,7 @@ import {openLocalWorkspace} from './auth';
 test('本次属性说明输入和自动保存期间不改变编辑框高度',async()=>{
 
  const dir=resolve(`.local/notes-stable-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   const id=await page.evaluate(async day=>(await window.aDesktop!.request<{data:{id:string}}>('createTask',{title:'布局验收',recordDate:day,directRecords:true})).data.id,today('Asia/Shanghai'));await page.reload();

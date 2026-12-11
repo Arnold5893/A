@@ -1,4 +1,5 @@
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect} from '@playwright/test';
+import {launchApp} from './launch';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -9,7 +10,7 @@ test('每日计划与普通文档均支持图片，粘贴拖入、撤销、保�
 
   const dir = resolve(`.local/images-${randomUUID()}`); await mkdir(dir,{recursive:true});
   await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
-  const app = await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+  const app = await launchApp({userData:dir});
   try {
     const page = await app.firstWindow(); await openLocalWorkspace(page);
 

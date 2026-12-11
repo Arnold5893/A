@@ -1,10 +1,11 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {mkdtemp,readFile,readdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 test('offline desktop starts without an account, persists records and creates a restorable backup',async()=>{
  const directory=await mkdtemp(resolve('.local/offline-e2e-'));
- const launch=()=>electron.launch({...(process.env.A_TEST_EXECUTABLE?{executablePath:resolve(process.env.A_TEST_EXECUTABLE),args:[]}:{args:[resolve('apps/desktop')]}),env:{...process.env,A_USER_DATA:directory,A_TEST_BACKUP_INTERVAL_MS:'1000'},timeout:30000});
+ const launch=()=>launchApp({userData:directory,env:{A_TEST_BACKUP_INTERVAL_MS:'1000'},timeout:30000});
  let app=await launch();
  try{
   let page=await app.firstWindow();page.on('pageerror',e=>console.log('renderer:',e.message));

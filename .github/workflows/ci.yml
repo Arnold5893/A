@@ -169,6 +169,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     # Deliberately no PostgreSQL service or local API.
+    env:
+      # runner 没有可用的 GPU 与图形会话，Electron 需要软件渲染才能创建窗口。
+      # 用例统一通过 launchApp 读取该变量，本地不设置即为默认参数。
+      A_E2E_ARGS: --disable-gpu --no-sandbox --disable-dev-shm-usage
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
