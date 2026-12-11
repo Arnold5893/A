@@ -185,8 +185,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec install-electron
       - run: pnpm build:desktop
-      # job 日志需要仓库管理权限才能通过 API 读取，把失败摘要写进注解，
-      # 这样在 Actions 页面公开可见，便于排查无图形会话下的启动失败。
+      # job 日志需要仓库管理权限才能通过 API 读取；失败时把摘要写进 Job Summary，
+      # 在 Actions 页面直接可见，便于排查无图形会话下的启动失败。
       - name: 桌面端离线 E2E
         shell: bash
         run: |
@@ -194,8 +194,12 @@ jobs:
           pnpm test:desktop-e2e 2>&1 | tee e2e.log
           STATUS=${PIPESTATUS[0]}
           if [ "$STATUS" -ne 0 ]; then
-            SUMMARY=$(tail -n 40 e2e.log | sed 's/%/%25/g' | awk 'BEGIN{ORS=""}{print $0 "%0A"}')
-            echo "::error title=桌面端 E2E 失败::${SUMMARY:0:60000}"
+            {
+              echo "### 桌面端 E2E 失败摘要"
+              echo '```'
+              tail -n 60 e2e.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$STATUS"
 
