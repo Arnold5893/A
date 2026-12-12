@@ -8,3 +8,5 @@ dist
 apps/desktop/out
 docs/screenshots
 test-results
+# 部署包上传后留在构建目录也不进入上下文
+*.tar.gz
