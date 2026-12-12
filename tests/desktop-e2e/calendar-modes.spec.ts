@@ -1,4 +1,5 @@
-import {test,expect,_electron as electron,type Page} from '@playwright/test';
+import {test,expect, type Page} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -8,7 +9,7 @@ import {shiftDay} from '../../packages/date/index.js';
 async function fixture(){
 
  const dir=resolve(`.local/calendar-modes-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});const page=await app.firstWindow();
+ const app=await launchApp({userData:dir});const page=await app.firstWindow();
  await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
  await page.clock.setFixedTime(new Date('2026-12-03T04:00:00Z'));
  const seed=await page.evaluate(async()=>{

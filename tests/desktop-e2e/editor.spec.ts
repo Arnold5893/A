@@ -1,4 +1,5 @@
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect} from '@playwright/test';
+import {launchApp} from './launch';
 import { openLocalWorkspace } from './auth';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -6,7 +7,7 @@ import { resolve } from 'node:path';
 test('空白文档自由输入、分栏、保存重载',async()=>{
 
  const dir=resolve(`.local/editor-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({...(process.env.A_TEST_EXECUTABLE?{executablePath:resolve(process.env.A_TEST_EXECUTABLE),args:[]}:{args:[resolve('apps/desktop')]}),env:{...process.env,A_USER_DATA:dir}});
+ const app=await launchApp({userData:dir});
  try{const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
  await page.locator('.sidebar-bottom').getByRole('button',{name:/^设置/}).click();
  await expect(page.locator('.settings-navigation').getByRole('button',{name:'模板',exact:true})).toHaveCount(0);

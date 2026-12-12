@@ -1,4 +1,5 @@
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect} from '@playwright/test';
+import {launchApp} from './launch';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -6,7 +7,7 @@ import { openLocalWorkspace } from './auth';
 test('计划事项键盘删除、习惯灰底与多视图恢复',async()=>{
 
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir,...(process.env.A_TEST_RENDERER_URL?{ELECTRON_RENDERER_URL:process.env.A_TEST_RENDERER_URL}:{})}});
+ const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.locator('.task-reference')).toHaveCount(3);
   await expect(page.locator('.habit-repeat,.plan-drag,[data-task-drag-handle]')).toHaveCount(0);

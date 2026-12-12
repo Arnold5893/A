@@ -1,4 +1,5 @@
-import {test,expect,_electron as electron,type Locator} from '@playwright/test';
+import {test,expect, type Locator} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -6,7 +7,7 @@ import {today} from '../../packages/date/index.js';
 import {openLocalWorkspace} from './auth';
 test('菜单、卡片和大弹窗统一略暗白底，排序菜单紧凑且深色主题适配',async()=>{
 
- const dir=resolve(`.local/floating-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve(`.local/floating-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await launchApp({userData:dir});
  const white=async(locator:Locator)=>{await expect(locator).toBeVisible();await expect(locator).toHaveCSS('background-color','rgb(253, 253, 253)');};
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();

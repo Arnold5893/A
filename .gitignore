@@ -16,6 +16,7 @@ apps/api/src/generated/
 *.log
 A_执行PRD_v1_桌面版.md
 /docs/screenshots/
+.workbuddy
 
 # Local Prisma skills and their tool aliases
 /.agents/skills/prisma-cli/

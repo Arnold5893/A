@@ -1,11 +1,12 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {today} from '../../packages/date/index.js';
 import {openLocalWorkspace} from './auth';
 test('页内查找无色块，正文全部替换可撤销且不改计划事项名称',async()=>{
- const dir=resolve(`.local/find-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve(`.local/find-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   const ids=await page.evaluate(async day=>{const request=async<T,>(operation:import('../../packages/contracts/index.js').Operation,input:Record<string,unknown>)=>(await window.aDesktop!.request<{data:T}>(operation,input)).data;const task=await request<{id:string}>('createTask',{title:'needle 事项',recordDate:day,directRecords:true});const plan=await request<{documentId:string}>('ensureDaily',{date:day});const doc=await request<import('../../packages/contracts/index.js').DocumentDTO>('document',{id:plan.documentId});await request('saveDocument',{id:plan.documentId,expectedVersion:doc.version,schemaVersion:1,clientMutationId:crypto.randomUUID(),content:{...doc.content,content:[...(doc.content.content??[]),{type:'paragraph',content:[{type:'text',text:'needle needle'}]},{type:'paragraph',content:[{type:'text',text:'needle',marks:[{type:'bold'}]}]}]}});return {task:task.id,document:plan.documentId};},today('Asia/Shanghai'));await page.reload();await expect(page.getByLabel('文档标题')).toBeVisible();

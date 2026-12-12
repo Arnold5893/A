@@ -1,10 +1,11 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {openLocalWorkspace} from './auth';
 test('登记快捷键全路径验收、输入保护和无绑定组合审计',async()=>{
- const dir=resolve(`.local/keys-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve(`.local/keys-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   const blur=()=>page.locator('.topbar').click({position:{x:10,y:10}});

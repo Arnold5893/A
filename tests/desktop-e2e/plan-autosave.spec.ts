@@ -1,4 +1,5 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test';
+import { test, expect,  type Page } from '@playwright/test';
+import {launchApp} from './launch';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -8,7 +9,7 @@ const document = (page:Page)=>page.evaluate(async()=>{const boot=(await window.a
 test('无占位内容、输入自动同步、输入法草稿和习惯替换撤销',async()=>{
 
  const dir=resolve(`.local/autosave-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);
   await expect(page.getByLabel('事项名称').first()).toBeVisible();await expect(page.getByLabel('新事项标题')).toHaveCount(0);await expect(page.getByPlaceholder('输入事项',{exact:true})).toHaveCount(0);await expect(page.getByLabel('空白事项')).toHaveCount(0);

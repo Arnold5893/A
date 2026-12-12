@@ -169,6 +169,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     # Deliberately no PostgreSQL service or local API.
+    env:
+      # runner 没有可用的 GPU 与图形会话，Electron 需要软件渲染才能创建窗口。
+      # 用例统一通过 launchApp 读取该变量，本地不设置即为默认参数。
+      A_E2E_ARGS: --disable-gpu --no-sandbox --disable-dev-shm-usage
+      # 用例的时间夹具按 UTC+8 书写（与应用默认时区一致）；runner 默认 UTC，
+      # 会让计划安排、日历时间、当天记录等断言整体偏移 8 小时。
+      TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -181,4 +188,38 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec install-electron
       - run: pnpm build:desktop
-      - run: pnpm test:desktop-e2e
+      # job 日志需要仓库管理权限才能通过 API 读取；失败时把摘要写进 Job Summary，
+      # 并把失败用例名以注解形式输出，这两处在 Actions 页面无需登录即可看到。
+      - name: 桌面端离线 E2E
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm test:desktop-e2e 2>&1 | tee e2e.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            {
+              echo "### 桌面端 E2E 失败摘要"
+              echo '```'
+              tail -n 60 e2e.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+            echo "::error::E2E_EXIT=${STATUS} LOG_LINES=$(wc -l < e2e.log 2>/dev/null || echo 0)"
+            grep -m 6 -E "Error:|^ +[0-9]+\) |^ +[0-9]+ (failed|passed)|›" e2e.log 2>/dev/null \
+              | tr -d '\r' | sed -e 's/%/%25/g' -e 's/:/%3A/g' | cut -c1-250 \
+              | while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          exit "$STATUS"
+
+      # runner 无图形会话，失败原因只能靠 trace 与断言上下文判断；产物对所有人可见，
+      # 不像 job 日志需要仓库管理权限。
+      - name: 上传 E2E 失败产物
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-failure
+          path: |
+            e2e.log
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7

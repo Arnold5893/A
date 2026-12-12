@@ -1,4 +1,5 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -7,7 +8,7 @@ import {openLocalWorkspace} from './auth';
 test('分类菜单保留选区：格式、六级标题、标注及原生剪贴板',async()=>{
 
   const dir=resolve(`.local/editor-menu-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
-  const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+  const app=await launchApp({userData:dir});
   try{
     await app.evaluate(async({clipboard,ClipboardItem})=>{const items=await clipboard.read();(globalThis as typeof globalThis & {__aEditorMenuClipboardSnapshot?:Electron.ClipboardItem[]}).__aEditorMenuClipboardSnapshot=await Promise.all(items.filter(item=>item.types.length>0).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
     const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
@@ -25,7 +26,7 @@ test('分类菜单保留选区：格式、六级标题、标注及原生剪贴�
     await choose('段落设置','6级标题');await expect(body.locator('h6')).toHaveText('需要格式的内容');
     await body.press('Control+End');await body.press('Enter');await body.locator('p').last().click({button:'right'});await menu.getByRole('menuitem',{name:'插入',exact:true}).hover();await page.getByRole('menu',{name:'插入',exact:true}).getByRole('menuitem',{name:'标注',exact:true}).click();
     const callout=body.locator('.document-callout');await expect(callout).toHaveCount(1);await callout.locator('.callout-body p').click();await page.keyboard.type('这是标注正文');await callout.getByLabel('标注图标',{exact:true}).click();await expect(callout.locator('.callout-icon-picker').getByRole('button',{name:'关闭',exact:true})).toHaveCount(0);await page.getByLabel('文档标题').click();await expect(callout.locator('.callout-icon-picker')).toHaveCount(0);await callout.getByLabel('标注图标',{exact:true}).click();await callout.getByLabel('使用图标 📌',{exact:true}).click();await expect(callout.getByLabel('标注图标',{exact:true})).toHaveText('📌');
-    await body.locator('h6').click();await choose('段落设置','引用');const quote=body.locator('blockquote');await expect(quote).toHaveCount(1);await expect(quote).toHaveCSS('border-left-width','0px');await expect(quote).toHaveCSS('background-color','rgba(0, 0, 0, 0)');expect(await quote.evaluate(el=>getComputedStyle(el,'::before').content)).toBe('">"');
+    await body.locator('h6').click();await choose('段落设置','引用');const quote=body.locator('blockquote');await expect(quote).toHaveCount(1);await expect(quote).toHaveCSS('border-left-width','0px');await expect(quote).toHaveCSS('background-color','rgba(0, 0, 0, 0)');const marker=await quote.evaluate(el=>{const style=getComputedStyle(el,'::before');return{content:style.content,width:parseFloat(style.width)};});expect(marker.content).toBe('""');expect(marker.width).toBeGreaterThan(0);
     await page.keyboard.press('Control+s');await expect(page.getByText('已保存',{exact:true})).toBeVisible();
     await page.keyboard.press('Control+n');await expect(body).toHaveText('');await body.click();await page.keyboard.type('剪切复制');
     await open();await menu.getByRole('menuitem',{name:'全选',exact:true}).click();await open();await menu.getByRole('menuitem',{name:'复制',exact:true}).click();

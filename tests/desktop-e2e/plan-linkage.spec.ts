@@ -1,5 +1,6 @@
 import {today,shiftDay} from '../../packages/date/index.js';
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect} from '@playwright/test';
+import {launchApp} from './launch';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -7,7 +8,7 @@ import { openLocalWorkspace } from './auth';
 test('每日计划框、正文隔离、输入法与改期撤销',async()=>{
 
  const dir=resolve(`.local/plan-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);
   await expect(page.locator('.record-group')).toHaveCount(1);

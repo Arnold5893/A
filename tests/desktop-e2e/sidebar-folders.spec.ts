@@ -1,4 +1,5 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -7,7 +8,7 @@ import {openLocalWorkspace} from './auth';
 test('文件夹整行切换展开，右键打开总览，文档保持直接打开',async()=>{
 
  const dir=resolve(`.local/sidebar-folders-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
- const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   const ids=await page.evaluate(async()=>{const request=async(input:Record<string,unknown>)=>(await window.aDesktop!.request<{data:{id:string}}>('createNode',input)).data.id;const folder=await request({kind:'folder',title:'展开测试'});const nested=await request({kind:'folder',parentId:folder,title:'内层文件夹'});const doc=await request({kind:'document',parentId:folder,title:'子文档'});const deep=await request({kind:'document',parentId:nested,title:'内层文档'});return{folder,nested,doc,deep};});

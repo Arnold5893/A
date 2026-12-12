@@ -1,10 +1,11 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';import {mkdir} from 'node:fs/promises';import {resolve} from 'node:path';
 import {today,shiftDay} from '../../packages/date/index.js';
 import {openLocalWorkspace} from './auth';
 
 test('Today 日期固定、不再提供说明编辑，选择未创建日期后由按钮创建',async()=>{
- const dir=resolve('.local/today-identity-'+randomUUID());await mkdir(dir,{recursive:true});const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve('.local/today-identity-'+randomUUID());await mkdir(dir,{recursive:true});const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);const date=today('Asia/Shanghai');await expect(page.locator('.daily-plan-date')).toHaveText(date);
   const planTitle=page.getByLabel('文档标题',{exact:true});await expect(planTitle).toHaveAttribute('readonly','');

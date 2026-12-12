@@ -28,8 +28,6 @@ function registerIPC(){
     if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame)throw new Error('非法调用来源');
     if(typeof operation!=='string'||Buffer.byteLength(JSON.stringify(input??null))>13*1024*1024)throw new Error('请求不合法');
     switch(operation){
-      case'config':return transport.config();
-      case'configure':if(imports.hasPendingImports())throw new Error('请先完成或取消导入');return transport.configure(z.string().max(2000).parse(input));
       case'session':return transport.session();
       case'login':return transport.login(z.object({email:z.email(),password:z.string().min(8).max(200),name:z.string().max(100).optional(),timezone:z.string().max(100),register:z.boolean()}).strict().parse(input));
       case'logout':if(imports.hasPendingImports())throw new Error('请先完成或取消导入');return transport.logout();
@@ -42,6 +40,9 @@ function registerIPC(){
       case'cloud.verifyCode':{const value=z.object({email:z.email(),otp:z.string().regex(/^\d{6}$/)}).strict().parse(input);return transport.verifyCode(value.email,value.otp);}
       case'cloud.start':{const value=z.object({takeover:z.boolean(),replaceCloud:z.boolean()}).strict().parse(input);return transport.startSharing(value.takeover,value.replaceCloud);}
       case'cloud.sync':return transport.synchronize();
+      case'cloud.spaces':return transport.spaces();
+      case'cloud.activate':return transport.activateSpace(uuid.parse(input));
+      case'cloud.unbind':return transport.unbindSpace(uuid.parse(input));
       case'workspace.status':return local('status');
       case'workspace.backup':return local('backup');
       case'workspace.exportBackup':{const result=await dialog.showSaveDialog(window!,{defaultPath:'A-完整空间.sqlite',filters:[{name:'A 完整空间备份',extensions:['sqlite']}]});if(result.canceled||!result.filePath)return false;await local('export.backup',{path:result.filePath});return true;}

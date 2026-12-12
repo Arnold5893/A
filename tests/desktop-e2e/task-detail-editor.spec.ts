@@ -1,9 +1,10 @@
-import {test,expect,_electron as electron} from '@playwright/test';
+import {test,expect} from '@playwright/test';
+import {launchApp} from './launch';
 import {randomUUID} from 'node:crypto';import {mkdir} from 'node:fs/promises';import {resolve} from 'node:path';
 import type {TaskDTO} from '../../packages/contracts/index.js';import {openLocalWorkspace} from './auth';
 
 test('计划安排原子保存，实际用时两种方式互斥且空草稿不写库',async()=>{
- const dir=resolve('.local/detail-editor-'+randomUUID());await mkdir(dir,{recursive:true});const app=await electron.launch({args:[resolve('apps/desktop')],env:{...process.env,A_USER_DATA:dir}});
+ const dir=resolve('.local/detail-editor-'+randomUUID());await mkdir(dir,{recursive:true});const app=await launchApp({userData:dir});
  try{
   const page=await app.firstWindow();await openLocalWorkspace(page);
   const id=await page.evaluate(async()=>{const task=(await window.aDesktop!.request<{data:TaskDTO}>('createTask',{title:'详情编辑验收',recordDate:'2026-12-10',directRecords:true})).data;await window.aDesktop!.request('savePreference',{contextKey:'records',dateFilter:{mode:'all',unit:'week',count:1}});return task.id;});
