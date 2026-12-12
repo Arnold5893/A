@@ -24,7 +24,7 @@ export interface HabitDTO { id: string; title: string; kind: string; targetMinut
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
-export interface CloudStatus {user:UserDTO|null;enabled:boolean;paused:boolean;pending:boolean;pendingRevocations:number;lastPublished:string|null;error:string|null;serverUrl:string}
+export interface CloudStatus {user:UserDTO|null;enabled:boolean;paused:boolean;pending:boolean;pendingRevocations:number;lastPublished:string|null;error:string|null}
 export interface SharedSpaceBinding {workspaceId:string;revision:number;active:boolean;updatedAt:string}
 export interface WorkspaceStatus {path:string;backupDirectory:string;lastBackup:string|null;error:string|null;unencrypted:true;sharingPaused:boolean}
 export interface BootstrapDTO { cloudUser?:UserDTO|null;user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
@@ -43,8 +43,6 @@ export interface ImportResult { clientImportId: string; fileRef: string; name: s
 export interface Bridge {
   cloud: {status():Promise<CloudStatus>;sendCode(email:string):Promise<void>;verifyCode(email:string,otp:string):Promise<void>;start(takeover?:boolean,replaceCloud?:boolean):Promise<void>;sync():Promise<void>;spaces():Promise<{spaces:SharedSpaceBinding[];activeWorkspaceId:string|null}>;activate(workspaceId:string):Promise<void>;unbind(workspaceId:string):Promise<void>};
   workspace: {status():Promise<WorkspaceStatus>;backup():Promise<WorkspaceStatus>;exportBackup():Promise<boolean>;chooseBackupDirectory():Promise<WorkspaceStatus>;restore(replace?:boolean):Promise<boolean>};
-  config(): Promise<{ serverUrl: string }>;
-  configure(serverUrl: string): Promise<void>;
   session(): Promise<UserDTO | null>;
   login(input: { email: string; password: string; name?: string; timezone: string; register: boolean }): Promise<UserDTO>;
   logout(): Promise<void>;

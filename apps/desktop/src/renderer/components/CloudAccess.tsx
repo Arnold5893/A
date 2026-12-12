@@ -7,7 +7,7 @@ import {Field,Modal} from './ui';
 import {SharingMembers} from './SharingMembers';
 
 export function CloudAccess({publishing=false,children}:{publishing?:boolean;children?:ReactNode}){
- const ctx=useApp();const [server,setServer]=useState('');const [email,setEmail]=useState('');const [otp,setOTP]=useState('');const [sent,setSent]=useState(false);const [pending,setPending]=useState(false);const [error,setError]=useState('');const [exitOpen,setExitOpen]=useState(false);
+ const ctx=useApp();const [email,setEmail]=useState('');const [otp,setOTP]=useState('');const [sent,setSent]=useState(false);const [pending,setPending]=useState(false);const [error,setError]=useState('');const [exitOpen,setExitOpen]=useState(false);
  const query=useQuery({queryKey:['cloud-status'],queryFn:()=>bridge().cloud.status(),refetchInterval:15000});const state=query.data;
  const localSpaceId=ctx.bootstrap.user.id;
  const spaces=useQuery({queryKey:['cloud-spaces'],queryFn:()=>bridge().cloud.spaces(),enabled:!!state?.user&&publishing,refetchInterval:30000});
@@ -15,9 +15,8 @@ export function CloudAccess({publishing=false,children}:{publishing?:boolean;chi
  const status=state?.paused?'本机共享更新已暂停':state?.error?'已保存本地，等待共享服务恢复':state?.pending?'已保存本地，待更新共享':state?.lastPublished?'上次更新 · '+new Date(state.lastPublished).toLocaleString():state?.enabled?'待更新共享':'尚未开启共享发布';
  const bound=spaces.data?.spaces??[];
  return <div className="cloud-access">{!state?.user?<section className="cloud-login"><p className="muted">本地使用无需账号，登录后可共享或访问他人的记录。</p>
- <Field label="共享服务地址"><input type="url" placeholder="https://share.example.com" value={server||state?.serverUrl||''} onChange={e=>setServer(e.target.value)}/></Field>
  <Field label="共享登录邮箱"><input type="email" value={email} onChange={e=>setEmail(e.target.value)}/></Field>
- <div className="cloud-login-actions"><button className="button" disabled={pending||!email} onClick={()=>void run(async()=>{await bridge().configure(server||state?.serverUrl||'');await bridge().cloud.sendCode(email);setSent(true);})}>{sent?'重新发送验证码':'发送验证码'}</button></div>
+ <div className="cloud-login-actions"><button className="button" disabled={pending||!email} onClick={()=>void run(async()=>{await bridge().cloud.sendCode(email);setSent(true);})}>{sent?'重新发送验证码':'发送验证码'}</button></div>
  {sent&&<><Field label="邮箱验证码"><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={e=>setOTP(e.target.value)}/></Field><div className="cloud-login-actions"><button className="button primary" disabled={pending||!/^\d{6}$/.test(otp)} onClick={()=>void run(()=>bridge().cloud.verifyCode(email,otp))}>验证并登录</button></div></>}
  </section>:<>
  <section className="cloud-account" aria-label="共享账号"><span className="cloud-account-avatar" aria-hidden="true"><UserRound size={20}/></span><div className="cloud-account-info"><span className="cloud-account-label">共享账号</span><strong>{state.user.email}</strong>{(publishing||state.enabled)&&<p role="status">{status}</p>}</div>

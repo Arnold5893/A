@@ -28,8 +28,6 @@ function registerIPC(){
     if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame)throw new Error('非法调用来源');
     if(typeof operation!=='string'||Buffer.byteLength(JSON.stringify(input??null))>13*1024*1024)throw new Error('请求不合法');
     switch(operation){
-      case'config':return transport.config();
-      case'configure':if(imports.hasPendingImports())throw new Error('请先完成或取消导入');return transport.configure(z.string().max(2000).parse(input));
       case'session':return transport.session();
       case'login':return transport.login(z.object({email:z.email(),password:z.string().min(8).max(200),name:z.string().max(100).optional(),timezone:z.string().max(100),register:z.boolean()}).strict().parse(input));
       case'logout':if(imports.hasPendingImports())throw new Error('请先完成或取消导入');return transport.logout();

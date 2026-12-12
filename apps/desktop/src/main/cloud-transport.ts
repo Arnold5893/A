@@ -5,6 +5,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {operations,type Operation,type UserDTO,type BootstrapDTO,type CloudStatus,type SharedSpaceBinding} from '../../../../packages/contracts/index.js';
 import {fetchService} from './fetch-service.js';
 import {local,openLocal} from './local/client.js';
+// 共享服务地址随安装包固化，用户端不提供配置入口；开发与测试用 A_SHARE_URL 或 config.json 覆盖。
+const DEFAULT_SHARE_SERVER='https://8.160.176.41';
 let token:string|null=null;let user:UserDTO|null=null;let cloudUser:UserDTO|null=null;let serverUrl='';let deviceId='';
 let sharedWithMe:BootstrapDTO['sharedWithMe']=[];let error:string|null=null;let lastPublished:string|null=null;
 let enabled=false;let busy=false;let failures=0;let retryAt=0;
@@ -14,23 +16,23 @@ const configPath=()=>join(app.getPath('userData'),'config.json');
 const sessionPath=()=>join(app.getPath('userData'),`cloud-session-${serverKey()}.bin`);
 export const serverKey=()=>createHash('sha256').update(serverUrl).digest('hex').slice(0,20);
 export const currentUser=()=>user;
-export const config=()=>({serverUrl});
 function validateServer(value:string){if(!value)return '';const url=new URL(value);if(url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('服务地址只包含协议和主机');if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw new Error('远程服务必须使用 HTTPS');return url.origin;}
+async function resolveServer(){if(app.isPackaged)return validateServer(DEFAULT_SHARE_SERVER);const override=process.env.A_SHARE_URL?.trim();if(override)return validateServer(override);try{return validateServer(JSON.parse(await readFile(configPath(),'utf8')).serverUrl??'')||validateServer(DEFAULT_SHARE_SERVER);}catch{return validateServer(DEFAULT_SHARE_SERVER);}}
 async function remember(){const epoch=identityEpoch,credential=token,path=sessionPath(),profile=cloudUser;const job=credentialWrites.catch(()=>{}).then(async()=>{if(!credential||epoch!==identityEpoch||!await safeStorage.isAsyncEncryptionAvailable())return;const encrypted=await safeStorage.encryptStringAsync(JSON.stringify({token:credential,user:profile}));if(epoch===identityEpoch)await writeFile(path,encrypted);});credentialWrites=job;await job;}
 async function forgetSession(path:string){const job=credentialWrites.catch(()=>{}).then(()=>rm(path,{force:true}));credentialWrites=job;await job;}
 async function loadSession(){token=null;cloudUser=null;try{if(serverUrl&&await safeStorage.isAsyncEncryptionAvailable()){const saved=JSON.parse((await safeStorage.decryptStringAsync(await readFile(sessionPath()))).result);token=saved.token;cloudUser=saved.user;}}catch{/* no cloud login */}}
 export async function initializeTransport(){
  await mkdir(app.getPath('userData'),{recursive:true});await openLocal(join(app.getPath('userData'),'local'));
- user=await local<UserDTO>('user');try{serverUrl=validateServer(JSON.parse(await readFile(configPath(),'utf8')).serverUrl??'');}catch{/* local-only by default */}
+ user=await local<UserDTO>('user');serverUrl=await resolveServer();
  const path=join(app.getPath('userData'),'publisher-device.json');try{deviceId=JSON.parse(await readFile(path,'utf8')).id;}catch{deviceId=randomUUID();await writeFile(path,JSON.stringify({id:deviceId}));}
  await loadSession();enabled=(await local<string|null>('meta.get',{key:'cloudEnabled'}))==='true';
  const timer=setInterval(()=>{if(Date.now()>=retryAt){if(enabled)void synchronize().catch(()=>{});else if(cloudUser)void cloudBootstrap().catch(e=>{error=(e as Error).message;retryAt=Date.now()+30000;});}},15000);timer.unref();
  if(enabled)void synchronize().catch(()=>{});else if(cloudUser)void cloudBootstrap().catch(()=>{});
 }
-export async function configure(value:string){const next=validateServer(value);if(next!==serverUrl){await logout();serverUrl=next;await writeFile(configPath(),JSON.stringify({serverUrl}));await loadSession();}}
+export async function configure(value:string){if(app.isPackaged)throw new Error('共享服务地址随安装包固定，不能修改');const next=validateServer(value);if(next!==serverUrl){await logout();serverUrl=next;await writeFile(configPath(),JSON.stringify({serverUrl}));await loadSession();}}
 export async function session(){user=await local<UserDTO>('user');return user;}
 async function cloudFetch(path:string,method:string,body?:unknown){
- if(!serverUrl)throw new Error('请先配置共享服务地址');
+ if(!serverUrl)throw new Error('共享服务地址缺失，请重新安装应用');
  const epoch=identityEpoch;
  const response=await fetchService(`${serverUrl}${path}`,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),Origin:serverUrl,...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error'},path==='/api/v1/publisher/snapshot'?240000:/^\/api\/v1\/shared\/[^/]+\/tasks\//.test(path)?60000:undefined);
  const payload=await response.json() as {data?:unknown;error?:{message?:string;code?:string};message?:string;token?:string;user?:UserDTO};
@@ -49,7 +51,7 @@ export async function login(input:{email:string;password:string;name?:string;tim
 export async function sendCode(email:string){await cloudFetch('/api/auth/email-otp/send-verification-otp','POST',{email,type:'sign-in'});}
 export async function verifyCode(email:string,otp:string){identityEpoch++;await cloudFetch('/api/auth/sign-in/email-otp','POST',{email,otp,name:email.split('@')[0],timezone:user?.timezone??'Asia/Shanghai'});await cloudBootstrap();error=null;}
 export async function logout(){identityEpoch++;const path=sessionPath(),previousToken=token,previousServer=serverUrl;enabled=false;token=null;cloudUser=null;sharedWithMe=[];error=null;const forgotten=forgetSession(path);if(previousToken&&previousServer)void fetchService(`${previousServer}/api/auth/sign-out`,{method:'POST',headers:{Origin:previousServer,Authorization:`Bearer ${previousToken}`},redirect:'error'},2000).catch(()=>{});await local('meta.set',{key:'cloudEnabled',value:'false'});await local('meta.set',{key:'sharingPaused',value:'true'});await forgotten;}
-export async function cloudStatus():Promise<CloudStatus>{const paused=(await local('meta.get',{key:'sharingPaused'}))==='true';const raw=await local<string|null>('meta.get',{key:'binding'});const binding=raw?JSON.parse(raw) as Binding:null;const pending=enabled&&!paused&&(!binding||binding.revision<await local<number>('revision'));const revocations=cloudUser?JSON.parse(await local<string|null>('meta.get',{key:`revocations:${serverKey()}:${cloudUser.id}`})??'[]') as string[]:[];return {user:cloudUser,enabled,paused,pending,pendingRevocations:revocations.length,lastPublished,error,serverUrl};}
+export async function cloudStatus():Promise<CloudStatus>{const paused=(await local('meta.get',{key:'sharingPaused'}))==='true';const raw=await local<string|null>('meta.get',{key:'binding'});const binding=raw?JSON.parse(raw) as Binding:null;const pending=enabled&&!paused&&(!binding||binding.revision<await local<number>('revision'));const revocations=cloudUser?JSON.parse(await local<string|null>('meta.get',{key:`revocations:${serverKey()}:${cloudUser.id}`})??'[]') as string[]:[];return {user:cloudUser,enabled,paused,pending,pendingRevocations:revocations.length,lastPublished,error};}
 export async function startSharing(takeover=false,replaceCloud=false){
  if(busy)throw new Error('共享正在更新，请稍后再试');
  if(!cloudUser)throw new Error('请先使用邮箱验证码登录共享服务');
