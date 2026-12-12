@@ -25,6 +25,7 @@ export interface FieldDTO { id: string; name: string; type: string; options: str
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
 export interface CloudStatus {user:UserDTO|null;enabled:boolean;paused:boolean;pending:boolean;pendingRevocations:number;lastPublished:string|null;error:string|null;serverUrl:string}
+export interface SharedSpaceBinding {workspaceId:string;revision:number;active:boolean;updatedAt:string}
 export interface WorkspaceStatus {path:string;backupDirectory:string;lastBackup:string|null;error:string|null;unencrypted:true;sharingPaused:boolean}
 export interface BootstrapDTO { cloudUser?:UserDTO|null;user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
 export const taskPatch = z.object({
@@ -40,7 +41,7 @@ export const IMPORT_LIMITS = { batch: 20, bytes: 10 * 1024 * 1024, unpacked: 50 
 export interface ImportFile { fileRef: string; name: string; size: number }
 export interface ImportResult { clientImportId: string; fileRef: string; name: string; state: string; documentId?: string; error?: string; warnings?: string[] }
 export interface Bridge {
-  cloud: {status():Promise<CloudStatus>;sendCode(email:string):Promise<void>;verifyCode(email:string,otp:string):Promise<void>;start(takeover?:boolean,replaceCloud?:boolean):Promise<void>;sync():Promise<void>};
+  cloud: {status():Promise<CloudStatus>;sendCode(email:string):Promise<void>;verifyCode(email:string,otp:string):Promise<void>;start(takeover?:boolean,replaceCloud?:boolean):Promise<void>;sync():Promise<void>;spaces():Promise<{spaces:SharedSpaceBinding[];activeWorkspaceId:string|null}>;activate(workspaceId:string):Promise<void>;unbind(workspaceId:string):Promise<void>};
   workspace: {status():Promise<WorkspaceStatus>;backup():Promise<WorkspaceStatus>;exportBackup():Promise<boolean>;chooseBackupDirectory():Promise<WorkspaceStatus>;restore(replace?:boolean):Promise<boolean>};
   config(): Promise<{ serverUrl: string }>;
   configure(serverUrl: string): Promise<void>;
@@ -55,6 +56,7 @@ export interface Bridge {
 }
 export const operations = {
   cloudBootstrap:['GET','/cloud/bootstrap'],publisherState:['GET','/publisher'],bindPublisher:['POST','/publisher/bind'],publishSnapshot:['PUT','/publisher/snapshot'],
+  activateSpace:['POST','/publisher/spaces/:workspaceId/activate'],unbindSpace:['DELETE','/publisher/spaces/:workspaceId'],
   restoreTask:['POST','/tasks/:id/restore'], undoTaskMutation:['POST','/task-mutations/:id/undo'],
   resolveToday:['POST','/today/resolve'],
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],

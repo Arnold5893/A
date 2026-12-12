@@ -16,7 +16,7 @@ import { readConnectionTree } from '../services/connections.js';
 import { repairPlanCompatibility } from '../services/plan-compatibility.js';
 import { resolveToday } from '../services/today.js';
 import { recordDate, type EditorNode } from '../../../../packages/contracts/index.js';
-import {publisherState,bindPublisher,publish,published,publishedRecords} from '../services/publisher.js';
+import {publisherState,bindPublisher,publish,published,publishedRecords,activateSpace,unbindSpace} from '../services/publisher.js';
 const uuid = z.string().uuid();
 const listQuery = z.object({ fullReflection:z.enum(['true','false']).transform(v=>v==='true').optional(),start: recordDate.optional(), end: recordDate.optional(), cursor: uuid.optional(), limit: z.coerce.number().int().min(1).max(200).default(50), q: z.string().max(500).optional(), completion:z.enum(['completed','pending']).optional(), sort:z.string().max(100).optional(), direction:z.enum(['asc','desc']).optional(), hideHabits: z.enum(['true','false']).transform(v=>v==='true').optional() });
 export type Context = {ownerId:string;params:Record<string,string>;query:Record<string,string|undefined>;body:unknown};
@@ -27,6 +27,8 @@ export function registerBusinessRoutes(route:Register){
   route('GET','/publisher',({ownerId})=>publisherState(ownerId));
   route('POST','/publisher/bind',({ownerId,body})=>bindPublisher(ownerId,body));
   route('PUT','/publisher/snapshot',({ownerId,body})=>publish(ownerId,body));
+  route('POST','/publisher/spaces/:workspaceId/activate',({ownerId,params})=>activateSpace(ownerId,params.workspaceId));
+  route('DELETE','/publisher/spaces/:workspaceId',({ownerId,params})=>unbindSpace(ownerId,params.workspaceId));
   route('GET', '/bootstrap', async ({ownerId}) => {
     const settings = await initialize(ownerId); await repairPlanCompatibility(ownerId); const user = await db.user.findUniqueOrThrow({ where: { id: ownerId }, select: { id: true, name: true, email: true, timezone: true } });
     const [nodes, habits, fields, grants] = await Promise.all([

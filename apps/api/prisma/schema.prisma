@@ -296,13 +296,19 @@ model DocumentMutation {
 }
 // Only the deliberately shared projection lives here; private workspace data stays local.
 model PublishedSpace {
-  ownerId String @id
+  id String @id @default(uuid())
+  ownerId String
   workspaceId String @unique
   deviceId String
   generation String
   revision Int @default(-1)
+  // 一个账号可绑定多个本地空间，但只有一条是接收者当前看到的共享内容。
+  active Boolean @default(true)
   snapshot Json
+  createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([ownerId, active])
 }
 model ServerIdentity {
   id String @id

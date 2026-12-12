@@ -42,6 +42,9 @@ function registerIPC(){
       case'cloud.verifyCode':{const value=z.object({email:z.email(),otp:z.string().regex(/^\d{6}$/)}).strict().parse(input);return transport.verifyCode(value.email,value.otp);}
       case'cloud.start':{const value=z.object({takeover:z.boolean(),replaceCloud:z.boolean()}).strict().parse(input);return transport.startSharing(value.takeover,value.replaceCloud);}
       case'cloud.sync':return transport.synchronize();
+      case'cloud.spaces':return transport.spaces();
+      case'cloud.activate':return transport.activateSpace(uuid.parse(input));
+      case'cloud.unbind':return transport.unbindSpace(uuid.parse(input));
       case'workspace.status':return local('status');
       case'workspace.backup':return local('backup');
       case'workspace.exportBackup':{const result=await dialog.showSaveDialog(window!,{defaultPath:'A-完整空间.sqlite',filters:[{name:'A 完整空间备份',extensions:['sqlite']}]});if(result.canceled||!result.filePath)return false;await local('export.backup',{path:result.filePath});return true;}

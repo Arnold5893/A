@@ -220,6 +220,26 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   expect(after.planDate).toBe(date);expect(after.createdAt).toBe(before.createdAt);expect(after.parentId).toBe(before.parentId);expect(after.connections).toEqual(before.connections);
  });
 
+ it('同一账号可绑定多个本地空间：切换当前共享保留各自快照，解除后不再可发布',async()=>{
+  const first=randomUUID(),second=randomUUID(),device=randomUUID();
+  const bind=(workspaceId:string)=>request<{generation:string}>('POST','/publisher/bind',{workspaceId,deviceId:device,takeover:true});
+  const state=()=>request<{activeWorkspaceId:string;publisher:{workspaceId:string;revision:number}|null;spaces:{workspaceId:string;revision:number;active:boolean}[]}>('GET','/publisher');
+  const publish=(generation:string,workspaceId:string,revision:number)=>request('PUT','/publisher/snapshot',{generation,deviceId:device,snapshot:{workspaceId,revision,tasks:[],fields:[]}});
+  const boundFirst=await bind(first);expect(boundFirst.status).toBe(200);
+  expect((await publish(boundFirst.data.generation,first,2)).status).toBe(200);
+  const boundSecond=await bind(second);expect(boundSecond.status).toBe(200);
+  let current=await state();expect(current.data.activeWorkspaceId).toBe(second);expect(current.data.spaces).toHaveLength(2);expect(current.data.spaces.find(space=>space.workspaceId===first)?.revision).toBe(2);
+  // 非当前共享的空间不允许覆盖快照，避免接收者看到的内容在无人察觉时被替换。
+  expect((await publish(boundFirst.data.generation,first,3)).error?.code).toBe('SPACE_INACTIVE');
+  expect((await request('POST',`/publisher/spaces/${first}/activate`)).status).toBe(200);
+  current=await state();expect(current.data.activeWorkspaceId).toBe(first);
+  expect((await publish(boundFirst.data.generation,first,3)).status).toBe(200);
+  expect((await request('DELETE',`/publisher/spaces/${second}`)).status).toBe(200);
+  current=await state();expect(current.data.spaces.map(space=>space.workspaceId)).toEqual([first]);
+  expect((await request('DELETE',`/publisher/spaces/${first}`)).status).toBe(200);
+  current=await state();expect(current.data.publisher).toBeNull();expect(current.data.spaces).toEqual([]);
+ });
+
 });
 
 it('数据面板接口拒绝已删除的 connected 统计范围',async()=>{

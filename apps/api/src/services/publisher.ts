@@ -8,28 +8,63 @@ import {recordProperty,compareRecordValues,type SortValue} from '../../../../pac
 const nullableNumber=z.number().finite().nullable();
 const task=z.object({id:z.uuid(),title:z.string().max(10000),recordDate:z.string().nullable(),scheduledStart:z.string().nullable(),scheduledEnd:z.string().nullable(),estimatedMinutes:nullableNumber,estimatedRaw:z.string().nullable(),completed:z.boolean().nullable(),progressPercent:nullableNumber,actualSeconds:z.number().finite(),hasRecordedTime:z.boolean(),unparsedTimeEntryCount:z.number().int(),timeEntryCount:z.number().int(),reflectionComplete:z.boolean().optional(),reflection:z.string().nullable(),tags:z.array(z.object({id:z.uuid(),name:z.string()})),habitId:z.string().nullable(),linkedDocumentLabel:z.string().nullable(),customValues:z.record(z.string(),z.json()),version:z.number().int(),originalDate:z.string().nullable().optional(),directCalendar:z.boolean().optional(),directRecords:z.boolean().optional(),entries:z.array(z.object({id:z.uuid(),durationSeconds:nullableNumber,rawText:z.string().nullable(),note:z.string(),startedAt:z.string().nullable(),endedAt:z.string().nullable()})).optional()}).strict();
 const snapshot=z.object({workspaceId:z.uuid(),revision:z.number().int().min(0),tasks:z.array(task).max(25000),fields:z.array(z.object({id:z.uuid(),name:z.string(),type:z.string(),options:z.array(z.string())}).strict()).max(500)}).strict();
+const newestFirst={updatedAt:'desc' as const};
 export async function serverIdentity(){return (await db.serverIdentity.upsert({where:{id:'instance'},create:{id:'instance',value:randomUUID()},update:{}})).value;}
-export async function publisherState(ownerId:string){return {instance:await serverIdentity(),publisher:await db.publishedSpace.findUnique({where:{ownerId},select:{workspaceId:true,deviceId:true,generation:true,revision:true}})};}
+export async function publisherState(ownerId:string){
+ const instance=await serverIdentity();
+ const spaces=await db.publishedSpace.findMany({where:{ownerId},orderBy:newestFirst,select:{workspaceId:true,deviceId:true,generation:true,revision:true,active:true,updatedAt:true}});
+ const publisher=spaces.find(space=>space.active)??null;
+ // publisher 保留单空间字段，未升级的桌面端仍可读取；spaces 供多空间切换使用。
+ return {instance,publisher,spaces,activeWorkspaceId:publisher?.workspaceId??null};
+}
 export async function bindPublisher(ownerId:string,raw:unknown){
- const input=z.object({workspaceId:z.uuid(),deviceId:z.uuid(),takeover:z.boolean().default(false)}).strict().parse(raw);
- return transact(ownerId,async tx=>{const previous=await tx.publishedSpace.findUnique({where:{ownerId}});
-  if(previous&&previous.workspaceId!==input.workspaceId)fail('SPACE_BOUND','该账号已绑定另一个共享空间，请先在原空间处理共享');
+ const input=z.object({workspaceId:z.uuid(),deviceId:z.uuid(),takeover:z.boolean().default(false),activate:z.boolean().default(true)}).strict().parse(raw);
+ return transact(ownerId,async tx=>{
+  const previous=await tx.publishedSpace.findUnique({where:{workspaceId:input.workspaceId}});
+  // 空间标识是 128 位随机值，仍然校验归属，避免拿到他人标识后抢占绑定。
+  if(previous&&previous.ownerId!==ownerId)fail('SPACE_OWNED','该共享空间属于另一个账号',409);
   if(previous&&previous.deviceId!==input.deviceId&&!input.takeover)fail('DEVICE_BOUND','另一个设备正在发布此空间，请明确接管后重试');
-  const generation=randomUUID();const row=await tx.publishedSpace.upsert({where:{ownerId},create:{ownerId,workspaceId:input.workspaceId,deviceId:input.deviceId,generation,snapshot:json({tasks:[],fields:[]})},update:{deviceId:input.deviceId,generation,revision:-1}});
-  return {instance:await serverIdentity(),generation:row.generation};
+  const generation=randomUUID();
+  if(input.activate)await tx.publishedSpace.updateMany({where:{ownerId,active:true},data:{active:false}});
+  const row=await tx.publishedSpace.upsert({
+   where:{workspaceId:input.workspaceId},
+   create:{ownerId,workspaceId:input.workspaceId,deviceId:input.deviceId,generation,active:input.activate,snapshot:json({tasks:[],fields:[]})},
+   update:{deviceId:input.deviceId,generation,revision:-1,active:input.activate},
+  });
+  return {instance:await serverIdentity(),generation:row.generation,active:row.active};
+ });
+}
+// 把账号当前共享内容切换到已绑定的另一个空间；每个空间的快照都留在行内，切回来即恢复。
+export async function activateSpace(ownerId:string,workspaceId:string){
+ return transact(ownerId,async tx=>{
+  const row=await tx.publishedSpace.findUnique({where:{workspaceId}});
+  if(!row||row.ownerId!==ownerId)fail('NOT_FOUND','共享空间不存在或已解除绑定',404);
+  await tx.publishedSpace.updateMany({where:{ownerId,active:true},data:{active:false}});
+  const next=await tx.publishedSpace.update({where:{workspaceId},data:{active:true}});
+  return {instance:await serverIdentity(),workspaceId,revision:next.revision};
+ });
+}
+// 解除一个空间的绑定；若被解除的是当前共享内容，账号暂时没有共享快照，由用户明确选择另一个空间。
+export async function unbindSpace(ownerId:string,workspaceId:string){
+ return transact(ownerId,async tx=>{
+  const row=await tx.publishedSpace.findUnique({where:{workspaceId}});
+  if(!row||row.ownerId!==ownerId)return {instance:await serverIdentity(),removed:false as const};
+  await tx.publishedSpace.delete({where:{workspaceId}});
+  return {instance:await serverIdentity(),removed:true as const};
  });
 }
 export async function publish(ownerId:string,raw:unknown){
  const input=z.object({generation:z.uuid(),deviceId:z.uuid(),snapshot}).strict().parse(raw);
- return transact(ownerId,async tx=>{const state=await tx.publishedSpace.findUnique({where:{ownerId}});if(!state||state.generation!==input.generation||state.deviceId!==input.deviceId||state.workspaceId!==input.snapshot.workspaceId)fail('PUBLISHER_CHANGED','共享发布绑定已变更，请核对设备和空间',409);
+ return transact(ownerId,async tx=>{const state=await tx.publishedSpace.findUnique({where:{workspaceId:input.snapshot.workspaceId}});if(!state||state.ownerId!==ownerId||state.generation!==input.generation||state.deviceId!==input.deviceId)fail('PUBLISHER_CHANGED','共享发布绑定已变更，请核对设备和空间',409);
+  if(!state.active)fail('SPACE_INACTIVE','该空间已不是账号当前的共享内容，请先在设置中切换回本空间',409);
   if(state.revision>input.snapshot.revision)fail('STALE_REVISION','服务器已有更新版本，已暂停覆盖',409);
   if(state.revision===input.snapshot.revision)return {revision:state.revision};
-  await tx.publishedSpace.update({where:{ownerId},data:{snapshot:json(input.snapshot),revision:input.snapshot.revision}});return {revision:input.snapshot.revision};
+  await tx.publishedSpace.update({where:{workspaceId:input.snapshot.workspaceId},data:{snapshot:json(input.snapshot),revision:input.snapshot.revision}});return {revision:input.snapshot.revision};
  });
 }
-export async function published(ownerId:string,viewerId:string){await canReadRecords(db,viewerId,ownerId);const row=await db.publishedSpace.findUnique({where:{ownerId}});return row?row.snapshot as unknown as {tasks:TaskDTO[];fields:FieldDTO[]}:null;}
+export async function published(ownerId:string,viewerId:string){await canReadRecords(db,viewerId,ownerId);const row=await db.publishedSpace.findFirst({where:{ownerId,active:true},orderBy:newestFirst});return row?row.snapshot as unknown as {tasks:TaskDTO[];fields:FieldDTO[]}:null;}
 export async function publishedTask(viewerId:string,taskId:string,wantedOwner?:string){
- const own=await db.publishedSpace.findUnique({where:{ownerId:viewerId}});const grants=await db.shareGrant.findMany({where:{viewerId,revokedAt:null}});const candidates=await db.publishedSpace.findMany({where:{ownerId:{in:grants.map(g=>g.ownerId)}}});
+ const own=await db.publishedSpace.findFirst({where:{ownerId:viewerId,active:true},orderBy:newestFirst});const grants=await db.shareGrant.findMany({where:{viewerId,revokedAt:null}});const candidates=await db.publishedSpace.findMany({where:{ownerId:{in:grants.map(g=>g.ownerId)},active:true}});
  const matches=[...(own?[own]:[]),...candidates].filter(row=>!wantedOwner||row.ownerId===wantedOwner).flatMap(row=>{const item=(row.snapshot as unknown as {tasks:TaskDTO[]}).tasks.find(t=>t.id===taskId);return item?[{ownerId:row.ownerId,task:item}]:[];});
  if(matches.length>1)fail('AMBIGUOUS_TASK','请指定评论所属共享空间');return matches[0]??null;
 }
