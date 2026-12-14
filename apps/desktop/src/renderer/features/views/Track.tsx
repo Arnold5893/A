@@ -7,6 +7,7 @@ import type { TaskDTO, TimeSlotDTO, TimeSlotTaskType, WeekSlotsDTO } from '../..
 import { shiftDay } from '../../../../../../packages/date/index.js';
 import { allTasks, api, queryClient, useApp } from '../../lib/api';
 import { LoadState } from '../../components/ui';
+import './track.css';
 
 const BANDS = [
   { key: 'dawn', label: '凌晨', from: 0, to: 6 },
