@@ -14,6 +14,35 @@ const hash=(data:string|Uint8Array)=>createHash('sha256').update(data).digest('h
 const assetPattern=/data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}/g;
 const tokenPattern=/a-asset:([a-f0-9]{64})/g;
 const excluded=new Set(['Session','Account','Verification','ShareGrant','PublishedSpace','ServerIdentity']);
+/** 本地库结构版本：schema 变更时 +1，并在下方补一条迁移。 */
+const SCHEMA_VERSION=2;
+const migrations:{version:number;statements:string[]}[]=[
+  {version:2,statements:[
+    `CREATE TABLE IF NOT EXISTS "TimeSlot" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "ownerId" TEXT NOT NULL,
+      "date" TEXT NOT NULL,
+      "hour" INTEGER NOT NULL,
+      "kind" TEXT NOT NULL DEFAULT 'normal',
+      "note" TEXT NOT NULL DEFAULT '',
+      "planTaskId" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "TimeSlot_ownerId_date_idx" ON "TimeSlot"("ownerId", "date")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TimeSlot_ownerId_date_hour_key" ON "TimeSlot"("ownerId", "date", "hour")`,
+    `CREATE TABLE IF NOT EXISTS "TimeSlotTask" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "slotId" TEXT NOT NULL,
+      "taskId" TEXT NOT NULL,
+      "type" TEXT NOT NULL DEFAULT 'work',
+      CONSTRAINT "TimeSlotTask_slotId_fkey" FOREIGN KEY ("slotId") REFERENCES "TimeSlot" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "TimeSlotTask_taskId_idx" ON "TimeSlotTask"("taskId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TimeSlotTask_slotId_taskId_key" ON "TimeSlotTask"("slotId", "taskId")`,
+    `ALTER TABLE "Document" ADD COLUMN "reportPending" BOOLEAN NOT NULL DEFAULT false`
+  ]}
+];
 type Table={name:string;columns:string[]};
 export type BackupStatus={path:string;backupDirectory:string;lastBackup:string|null;error:string|null;unencrypted:true;sharingPaused:boolean};
 export class LocalWorkspace {
@@ -30,8 +59,13 @@ export class LocalWorkspace {
   // Keep native LIKE's matching algorithm, with Unicode-aware case conversion.
   db.function('lower',{deterministic:true},value=>value==null?null:String(value).toLowerCase());
   const version=Number(db.prepare('PRAGMA user_version').get()?.user_version);
-  if(version>1)throw new Error('此空间由更新版本创建，请升级应用后打开');
-  if(!version){db.exec('BEGIN IMMEDIATE');try{db.exec(schemaSQL);db.exec(`CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=1;`);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
+  if(version>SCHEMA_VERSION)throw new Error('此空间由更新版本创建，请升级应用后打开');
+  if(!version){db.exec('BEGIN IMMEDIATE');try{db.exec(schemaSQL);db.exec(`CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=${SCHEMA_VERSION};`);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
+  else if(version<SCHEMA_VERSION){
+   // 升级前先做一份完整备份；备份失败就不动数据。
+   await this.createBackup(true);
+   this.migrate(version);
+  }
   this.tables=(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[]).filter(t=>!excluded.has(t.name)).map(t=>({name:t.name,columns:(db.prepare(`PRAGMA table_info("${t.name}")`).all() as {name:string}[]).map(c=>c.name)}));
   this.client=new PrismaClient({adapter:new NodeSQLite(db,v=>this.encode(v),v=>this.decode(v))});
   // SQLite does not have PostgreSQL's `mode` filter. LIKE remains the common filter.
@@ -55,6 +89,24 @@ export class LocalWorkspace {
  }
  meta(key:string){return (this.connection.prepare('SELECT value FROM WorkspaceMeta WHERE key=?').get(key) as {value:string}|undefined)?.value??null;}
  setMeta(key:string,value:string){this.connection.prepare('INSERT INTO WorkspaceMeta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);}
+ /** 顺序执行结构迁移；单条语句只在“已存在”时忽略，其余错误整体回滚。 */
+ private migrate(from:number){
+  const steps=migrations.filter(step=>step.version>from).sort((a,b)=>a.version-b.version);
+  if(!steps.length){this.connection.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);return;}
+  this.connection.exec('BEGIN IMMEDIATE');
+  try{
+   for(const step of steps)for(const statement of step.statements){
+    try{this.connection.exec(statement);}catch(error){
+     if(!/duplicate column name|already exists/i.test(String((error as Error).message)))throw error;
+    }
+   }
+   this.connection.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+   this.connection.exec('COMMIT');
+  }catch(error){
+   this.connection.exec('ROLLBACK');
+   throw new Error(`本地数据升级失败，已保留升级前备份：${(error as Error).message}`);
+  }
+ }
  serial<T>(fn:()=>Promise<T>):Promise<T>{const next=this.chain.catch(()=>{}).then(fn);this.chain=next;return next;}
  private encode(value:string){return value.replaceAll('a-escape:','a-escape:e').replaceAll('a-asset:','a-escape:a').replace(assetPattern,source=>{const [header,data]=source.split(',');const bytes=Buffer.from(data,'base64');const id=hash(bytes);this.connection.prepare('INSERT OR IGNORE INTO Asset(hash,mime,bytes) VALUES(?,?,?)').run(id,header.slice(5,-7),bytes);return `a-asset:${id}`;});}
  private decode(value:string){return value.replace(tokenPattern,(_all,id:string)=>{const asset=this.connection.prepare('SELECT mime,bytes FROM Asset WHERE hash=?').get(id) as {mime:string;bytes:Uint8Array}|undefined;if(!asset)throw new Error('原始附件缺失，请从备份恢复');return `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString('base64')}`;}).replace(/a-escape:([ea])/g,(_m,kind:string)=>kind==='e'?'a-escape:':'a-asset:');}
