@@ -10,6 +10,7 @@ import { NodeSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { NativeTaskList, NativeTaskItem, TodoIdentity, MarkdownTaskList, sameTodoBody } from './NativeTodos';
 import { MarkdownPaste } from './markdown-paste';
+import { LiveMarkdownMarks } from './live-marks';
 import { PlanHistory, deletePlanTask, handlePlanHistoryKey, insertPlanTask } from './PlanHistory';
 import { preparePlanSave, planReferences, hasPlanDraft } from './plan-drafts';
 import { PlanNavigation } from './PlanNavigation';
@@ -27,7 +28,7 @@ import { EditorContextMenu } from './EditorContextMenu';
 import '../../editor-menu.css';
 import { IMAGE_ACCEPT } from '../../../../../../packages/contracts/images.js';
 const uid=()=>crypto.randomUUID();
-const baseExtensions=[StarterKit.configure({heading:{levels:[1,2,3,4,5,6]},link:{openOnClick:false,protocols:['http','https','mailto']}}),NativeTaskList,NativeTaskItem,TodoIdentity,MarkdownTaskList,MarkdownPaste,PlanNavigation,PlanHistory,TableKit.configure({table:{resizable:true,View:EdgeTableView}}),RecordGroup,TaskReference,Columns,Column,ChildDocument,CalendarNode,RecordsNode,CollectionNode,HabitDefinitionNode,Callout,Highlight];
+const baseExtensions=[StarterKit.configure({heading:{levels:[1,2,3,4,5,6]},link:{openOnClick:false,protocols:['http','https','mailto']}}),NativeTaskList,NativeTaskItem,TodoIdentity,MarkdownTaskList,MarkdownPaste,LiveMarkdownMarks,PlanNavigation,PlanHistory,TableKit.configure({table:{resizable:true,View:EdgeTableView}}),RecordGroup,TaskReference,Columns,Column,ChildDocument,CalendarNode,RecordsNode,CollectionNode,HabitDefinitionNode,Callout,Highlight];
 export function DocumentEditor({node}:{node:TreeNode}){
  const {notify,navigate,refresh}=useApp();const {run}=useAction();const query=useQuery({queryKey:['document',node.id],queryFn:()=>api<DocumentDTO>('document',{id:node.id})});
  if(!query.data)return<LoadState error={query.error} retry={()=>void query.refetch()}/>;

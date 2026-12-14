@@ -1,0 +1,15 @@
+.md-marker{color:var(--faint);font-weight:400;font-style:normal;text-decoration:none;opacity:.75;user-select:none;margin:0 1px;letter-spacing:-.02em}
+
+/* 光标在列表项开头：隐藏原生圆点/编号，用段落内的 ::before 画 Markdown 标记（不换行） */
+.md-active-item{list-style:none}
+.prose-editor ul[data-type=taskList] li.md-active-item>label{display:none}
+.md-active-item>p:first-child::before,
+.prose-editor ul[data-type=taskList] li.md-active-item>div>p:first-child::before{color:var(--faint);font-weight:400;font-style:normal;white-space:pre;user-select:none;opacity:.85;letter-spacing:-.02em}
+.md-active-item.md-bullet>p:first-child::before{content:"- "}
+.md-active-item.md-ordered>p:first-child::before{content:counter(list-item) ". "}
+.md-active-item.md-task>div>p:first-child::before{content:"- [ ] "}
+.md-active-item.md-task-checked>div>p:first-child::before{content:"- [x] "}
+
+/* 代码块激活时显示围栏 */
+.prose-editor pre.md-fence::before{content:attr(data-md-fence) "\A";color:var(--faint);opacity:.75;user-select:none;display:block;white-space:pre}
+.prose-editor pre.md-fence::after{content:"\A\`\`\`";color:var(--faint);opacity:.75;user-select:none;display:block;white-space:pre}
