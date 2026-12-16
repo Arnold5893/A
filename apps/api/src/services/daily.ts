@@ -98,7 +98,7 @@ export async function ensureDailyIn(tx:Tx,ownerId:string,date:string,folderId?:s
   else{
    const title=dailyPlanTitle(date,['custom','date-custom'].includes(folderSettings.prefixMode)?folderSettings.prefixText:'');
    const document=await createNodeIn(tx,ownerId,{kind:'document',parentId:folder,title});
-   await tx.document.update({where:{nodeId:document.id},data:{includeHabits:populateHabits,calendarBase:true,recordsBase:true,calendarDefault:true,recordsDefault:true}});
+   await tx.document.update({where:{nodeId:document.id},data:{includeHabits:true,calendarBase:true,recordsBase:true,calendarDefault:true,recordsDefault:true}});
    await syncReferences(tx,ownerId,document.id,{type:'doc',content:[{type:'recordGroup',attrs:{nodeId:randomUUID(),groupId:randomUUID(),presentation:'todo'},content:[]},{type:'paragraph'}]});
    index=await tx.dailyPlanIndex.create({data:{...key,folderId:folder,documentId:document.id}});
    await syncPlanMembership(tx,ownerId,document.id);
