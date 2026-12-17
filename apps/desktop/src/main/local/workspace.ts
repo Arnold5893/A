@@ -9,6 +9,7 @@ import {registerBusinessRoutes,type Handler} from '../../../../api/src/routes/bu
 import {operations,type Operation,type UserDTO,type TaskDTO,type FieldDTO} from '../../../../../packages/contracts/index.js';
 import {NodeSQLite} from './sqlite-adapter.js';
 import {schemaSQL,creationModels} from './schema.js';
+import {migrate,SCHEMA_VERSION} from './migrations.js';
 
 const hash=(data:string|Uint8Array)=>createHash('sha256').update(data).digest('hex');
 const assetPattern=/data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}/g;
@@ -30,8 +31,8 @@ export class LocalWorkspace {
   // Keep native LIKE's matching algorithm, with Unicode-aware case conversion.
   db.function('lower',{deterministic:true},value=>value==null?null:String(value).toLowerCase());
   const version=Number(db.prepare('PRAGMA user_version').get()?.user_version);
-  if(version>1)throw new Error('此空间由更新版本创建，请升级应用后打开');
-  if(!version){db.exec('BEGIN IMMEDIATE');try{db.exec(schemaSQL);db.exec(`CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=1;`);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
+  if(!version){db.exec('BEGIN IMMEDIATE');try{db.exec(schemaSQL);db.exec(`CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=${SCHEMA_VERSION};`);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
+  else migrate(db);
   this.tables=(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[]).filter(t=>!excluded.has(t.name)).map(t=>({name:t.name,columns:(db.prepare(`PRAGMA table_info("${t.name}")`).all() as {name:string}[]).map(c=>c.name)}));
   this.client=new PrismaClient({adapter:new NodeSQLite(db,v=>this.encode(v),v=>this.decode(v))});
   // SQLite does not have PostgreSQL's `mode` filter. LIKE remains the common filter.
@@ -117,16 +118,16 @@ export class LocalWorkspace {
   const temp=join(this.directory,`restore-${randomUUID()}.sqlite`);let candidate:DatabaseSync|undefined;
   try{
    const header=Buffer.alloc(16);const {open}=await import('node:fs/promises');const handle=await open(source,'r');try{await handle.read(header,0,16,0);}finally{await handle.close();}
-   if(header.toString()==='SQLite format 3\0'){const input=new DatabaseSync(source,{readOnly:true});try{await backup(input,temp);}finally{input.close();}candidate=new DatabaseSync(temp);}
+   if(header.toString()==='SQLite format 3\0'){const input=new DatabaseSync(source,{readOnly:true});try{await backup(input,temp);}finally{input.close();}candidate=new DatabaseSync(temp);migrate(candidate);}
    else{
     if(size>256*1024*1024)throw new Error('JSON 超过 256 MiB，请使用 SQLite 备份恢复');
     const raw=JSON.parse(await readFile(source,'utf8')) as {format:string;version:number;spaceId:string;exportedAt:string;checksum:string;tables:Record<string,Record<string,unknown>[]>};const {checksum,...data}=raw;
     if(raw.format!=='A-workspace'||raw.version!==1||checksum!==hash(JSON.stringify(data)))throw new Error('导出包格式或校验值不正确');
-    candidate=new DatabaseSync(temp);candidate.exec(schemaSQL);candidate.exec('CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=1;PRAGMA foreign_keys=OFF;BEGIN;');
+    candidate=new DatabaseSync(temp);candidate.exec(schemaSQL);candidate.exec('CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version='+SCHEMA_VERSION+';PRAGMA foreign_keys=OFF;BEGIN;');
     for(const [name,rows] of Object.entries(raw.tables)){const table=this.tables.find(t=>t.name===name);if(!table||['WorkspaceMeta','AssetReference'].includes(name)||!Array.isArray(rows))throw new Error('导出包包含未知数据表');for(const row of rows){const keys=Object.keys(row);if(keys.some(k=>!table.columns.includes(k)))throw new Error('导出包包含未知字段');const values=keys.map(k=>{const v=row[k];if(v&&typeof v==='object'&&'$bytes'in v)return Buffer.from(String(v.$bytes),'base64');if(v!==null&&typeof v!=='string'&&typeof v!=='number')throw new Error('字段格式不正确');return v;});candidate.prepare(`INSERT INTO "${name}" (${keys.map(k=>`"${k}"`).join(',')}) VALUES(${keys.map(()=>'?').join(',')})`).run(...values);}}
     candidate.exec('COMMIT;PRAGMA foreign_keys=ON;');candidate.prepare('INSERT INTO WorkspaceMeta VALUES(?,?)').run('spaceId',raw.spaceId);
    }
-   if(candidate.prepare('PRAGMA user_version').get()?.user_version!==1||candidate.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||candidate.prepare('PRAGMA foreign_key_check').all().length)throw new Error('空间版本或完整性校验失败');
+   if(candidate.prepare('PRAGMA user_version').get()?.user_version!==SCHEMA_VERSION||candidate.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||candidate.prepare('PRAGMA foreign_key_check').all().length)throw new Error('空间版本或完整性校验失败');
    if(candidate.prepare("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").all().length)throw new Error('备份包含不允许的数据库脚本');
    const structure="SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','index') ORDER BY type,name";
    if(JSON.stringify(candidate.prepare(structure).all())!==JSON.stringify(this.connection.prepare(structure).all()))throw new Error('数据库结构与本版本不兼容');

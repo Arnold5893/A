@@ -141,7 +141,6 @@ model Task {
   estimatedMinutes Float?
   estimatedRaw String?
   completed Boolean? @default(false)
-  progressPercent Float?
   reflection String?
   linkedDocumentId String?
   directCalendar Boolean @default(false)

@@ -27,7 +27,7 @@ it('改期保留 ID/用时/状态，原计划移除，目标最小创建且无�
   const doc = await s.getDocument(ownerId, documentId);
   let task = await s.createTask(ownerId, { title: '健身', documentId, groupId: doc.groups[0].id, expectedDocumentVersion: doc.version });
   expect(task.recordDate).toBe('2097-12-31');
-  task = await s.updateTask(ownerId, task.id, { expectedVersion: task.version, completed: true, progressPercent: 65 });
+  task = await s.updateTask(ownerId, task.id, { expectedVersion: task.version, completed: true });
   task = await s.manualDuration(ownerId, task.id, '30');
   task = await s.updateTask(ownerId, task.id, { expectedVersion: task.version, recordDate: '2098-01-02' });
   const { db } = await import('../../apps/api/src/db/index.js');
@@ -194,7 +194,7 @@ it('习惯框转普通清单后重开不补回，文字与原执行数据保留'
 });
 it('文档删除历史原子恢复完成状态、用时和顺序，重做可重试，失败整体回滚',async()=>{
  const {s,documentId,task}=await newTask('2093-07-01','键盘删除原文');
- await s.updateTask(ownerId,task.id,{expectedVersion:task.version,completed:true,progressPercent:72,reflection:'保留说明'});
+ await s.updateTask(ownerId,task.id,{expectedVersion:task.version,completed:true,reflection:'保留说明'});
  await s.manualDuration(ownerId,task.id,'12');
  const original=await s.getDocument(ownerId,documentId);const content=structuredClone(original.content) as unknown as EditorNode;
  const strip=(node:EditorNode)=>{node.content=node.content?.filter(n=>n.attrs?.taskId!==task.id);node.content?.forEach(strip);};strip(content);
@@ -202,7 +202,7 @@ it('文档删除历史原子恢复完成状态、用时和顺序，重做可重�
  let saved=await s.saveDocument(ownerId,documentId,content,original.version,randomUUID(),[task.id]);
  for(const view of ['calendar','records'] as const)expect((await queryTasks(ownerId,view,{q:'键盘删除原文'})).data.some(t=>t.id===task.id)).toBe(false);
  saved=await s.saveDocument(ownerId,documentId,original.content,saved.version,randomUUID());
- const restored=saved.tasks.find(t=>t.id===task.id)!;expect(restored).toMatchObject({title:'键盘删除原文',completed:true,progressPercent:72,reflection:'保留说明',actualSeconds:720,dailyDocumentId:documentId});
+ const restored=saved.tasks.find(t=>t.id===task.id)!;expect(restored).toMatchObject({title:'键盘删除原文',completed:true,reflection:'保留说明',actualSeconds:720,dailyDocumentId:documentId});
  expect(saved.content).toEqual(original.content);
  for(const view of ['calendar','records'] as const)expect((await queryTasks(ownerId,view,{q:'键盘删除原文'})).data.some(t=>t.id===task.id)).toBe(true);
  const mutation=randomUUID();saved=await s.saveDocument(ownerId,documentId,content,saved.version,mutation,[task.id]);
@@ -214,7 +214,7 @@ it('文档删除历史原子恢复完成状态、用时和顺序，重做可重�
 
 it('总记录允许当天空白行，先填用时与日期也可保存；其他入口仍要求标题',async()=>{
  const s=await services();const task=await s.createTask(ownerId,{title:'',recordDate:'2099-12-01',directRecords:true});
- expect(task).toMatchObject({title:'',recordDate:'2099-12-01',estimatedMinutes:null,progressPercent:null,hasRecordedTime:false,reflection:null,tags:[],linkedDocumentId:null,customValues:{},completed:false});
+ expect(task).toMatchObject({title:'',recordDate:'2099-12-01',estimatedMinutes:null,hasRecordedTime:false,reflection:null,tags:[],linkedDocumentId:null,customValues:{},completed:false});
  const timed=await s.manualDuration(ownerId,task.id,'12');const moved=await s.updateTask(ownerId,task.id,{expectedVersion:timed.version,recordDate:'2099-12-02'});
  expect(moved).toMatchObject({id:task.id,title:'',recordDate:'2099-12-02',actualSeconds:720});
  const {queryTasks}=await import('../../apps/api/src/services/scope.js');expect((await queryTasks(ownerId,'records',{start:'2099-12-02',end:'2099-12-02'})).data).toEqual(expect.arrayContaining([expect.objectContaining({id:task.id,title:'',actualSeconds:720})]));

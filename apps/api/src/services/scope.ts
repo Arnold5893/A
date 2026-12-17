@@ -32,7 +32,7 @@ export async function toDTO(tx: Tx, task: TaskWithRelations, shared = false): Pr
   return {
     ...(!shared?{dailyDocumentId:task.dailyDocumentId,calendarOverride:task.calendarOverride,recordsOverride:task.recordsOverride}:{}),originalDate:occurrence?.recordDate??null,
     id: task.id, title: task.title, recordDate: task.recordDate, scheduledStart: task.scheduledStart?.toISOString() ?? null, scheduledEnd: task.scheduledEnd?.toISOString() ?? null,
-    estimatedMinutes: task.estimatedMinutes, estimatedRaw: task.estimatedRaw, completed: task.completed, progressPercent: task.progressPercent, actualSeconds,
+    estimatedMinutes: task.estimatedMinutes, estimatedRaw: task.estimatedRaw, completed: task.completed, actualSeconds,
     hasRecordedTime: task.entries.length > 0, unparsedTimeEntryCount: task.entries.filter(e => e.rawText !== null && e.durationSeconds === null).length, timeEntryCount: task.entries.length,
     reflectionComplete:true,reflection: task.reflection, tags: task.tags.map(t => ({ id: t.tagId, name: t.tag.name })), habitId: task.habitId, linkedDocumentLabel: label?.title ?? null,
     customValues, version: task.version,
@@ -78,11 +78,11 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
   const internal=['createdAt','id','__manual'].includes(sort);
   if(!property&&!internal)fail('BAD_SORT','排序属性不存在或已删除');
   let items:TaskWithRelations[];
-  if(['createdAt','id','recordDate','progressPercent','completed'].includes(sort))items=await db.task.findMany({where,include:taskInclude,orderBy:[{[sort]:['recordDate','progressPercent','completed'].includes(sort)?{sort:direction,nulls:'last'}:direction},...(sort==='recordDate'?[{scheduledStart:{sort:direction,nulls:'last' as const}},{createdAt:direction}]:[]),...(sort!=='id'?[{id:'asc' as const}]:[])],take:(query.limit??50)+1,...(query.cursor?{cursor:{id:query.cursor},skip:1}:{})});
+  if(['createdAt','id','recordDate','completed'].includes(sort))items=await db.task.findMany({where,include:taskInclude,orderBy:[{[sort]:['recordDate','completed'].includes(sort)?{sort:direction,nulls:'last'}:direction},...(sort==='recordDate'?[{scheduledStart:{sort:direction,nulls:'last' as const}},{createdAt:direction}]:[]),...(sort!=='id'?[{id:'asc' as const}]:[])],take:(query.limit??50)+1,...(query.cursor?{cursor:{id:query.cursor},skip:1}:{})});
   else {
     // A single server-side comparator orders all matching IDs before pagination.
     // Only projected sort values are loaded here; full task DTOs are loaded for the selected page.
-    const candidates=await db.task.findMany({where,select:{id:true,title:true,recordDate:true,scheduledStart:true,createdAt:true,estimatedMinutes:true,estimatedRaw:true,completed:true,progressPercent:true,reflection:true,customValues:true,linkedDocumentId:true,entries:{select:{durationSeconds:true,rawText:true}},tags:{select:{tag:{select:{name:true}}}}}});
+    const candidates=await db.task.findMany({where,select:{id:true,title:true,recordDate:true,scheduledStart:true,createdAt:true,estimatedMinutes:true,estimatedRaw:true,completed:true,reflection:true,customValues:true,linkedDocumentId:true,entries:{select:{durationSeconds:true,rawText:true}},tags:{select:{tag:{select:{name:true}}}}}});
     const relation=property?.kind==='relation';
     const labels=relation?new Map((await db.node.findMany({where:{ownerId},select:{id:true,title:true}})).map(node=>[node.id,node.title])):new Map<string,string>();
     const value=(task:typeof candidates[number]):SortValue=>{
@@ -94,7 +94,7 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
       if(sort==='estimatedMinutes')return task.estimatedMinutes!==null?{value:task.estimatedMinutes}:{value:task.estimatedRaw,unparsed:!!task.estimatedRaw?.trim()};
       if(sort==='tags')return {value:task.tags.map(tag=>tag.tag.name)};
       if(sort==='linkedDocumentLabel')return {value:labels.get(task.linkedDocumentId??'')};
-      if(['title','recordDate','completed','progressPercent','reflection'].includes(sort))return {value:task[sort as 'title'|'recordDate'|'completed'|'progressPercent'|'reflection']};
+      if(['title','recordDate','completed','reflection'].includes(sort))return {value:task[sort as 'title'|'recordDate'|'completed'|'reflection']};
       const custom=(task.customValues as TaskDTO['customValues'])[sort];
       if(relation)return {value:typeof custom==='string'?labels.get(custom):null};
       return {value:custom as SortValue['value']};
@@ -104,5 +104,7 @@ export async function queryTasks(ownerId: string, target: 'calendar' | 'records'
     const selected=await db.task.findMany({where:{id:{in:ids}},include:taskInclude});items=ids.map(id=>selected.find(task=>task.id===id)!);
   }
   const more = items.length > (query.limit ?? 50); if (more) items.pop();
-  return { data: await Promise.all(items.map(async t=>{const dto=await toDTO(db,t,viewerId!==ownerId);if(!query.fullReflection&&dto.reflection&&(dto.reflection.includes('data:image/')||dto.reflection.length>100000)){dto.reflectionComplete=false;dto.reflection=dto.reflection.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g,'[图片]').slice(0,1000);}return dto;})), meta: { nextCursor: more ? items.at(-1)?.id : null, totalCount: await db.task.count({where}) } };
+  // 行内讨论入口需要「有几条」，一次 groupBy 足够，不必给每行单查。
+  const comments=new Map((await db.comment.groupBy({by:['taskId'],where:{ownerId,taskId:{in:items.map(t=>t.id)},deletedAt:null},_count:{_all:true}})).map(row=>[row.taskId,row._count._all]));
+  return { data: await Promise.all(items.map(async t=>{const dto=await toDTO(db,t,viewerId!==ownerId);if(!query.fullReflection&&dto.reflection&&(dto.reflection.includes('data:image/')||dto.reflection.length>100000)){dto.reflectionComplete=false;dto.reflection=dto.reflection.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g,'[图片]').slice(0,1000);}return {...dto,commentCount:comments.get(t.id)??0};})), meta: { nextCursor: more ? items.at(-1)?.id : null, totalCount: await db.task.count({where}) } };
 }

@@ -6,6 +6,8 @@ import { fail, ownedNode, walk, json } from './common.js';
 import { ownedTask, toDTO } from './scope.js';
 import { placementOf, relocateIn, attachPlacement, detachPlacement, type Placement } from './plan-placement.js';
 import { rescheduleTimestamp } from '../../../../packages/date/index.js';
+import { parseDurationInput } from '../../../../packages/records/duration.js';
+import { syncPlanMembership } from './connections.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { syncReferences } from './documents.js';
 export const createTaskInput = z.object({ id: z.string().uuid().optional(), title: z.string().max(10000).transform(value=>value.trim()?value:''), recordDate: recordDate.nullable().optional(), scheduledStart:z.iso.datetime().optional(),scheduledEnd:z.iso.datetime().optional(),directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), documentId: z.string().uuid().optional(), groupId: z.string().uuid().optional(), nodeId: z.string().uuid().optional(), afterTaskId: z.string().uuid().optional(), expectedDocumentVersion: z.number().int().optional() }).strict().refine(input=>!!input.title.trim()||(input.directRecords===true&&!input.documentId&&!input.groupId),{message:'请输入事项标题',path:['title']});
@@ -102,6 +104,14 @@ export async function changeTime(ownerId: string, taskId: string, raw: unknown, 
     if (remove) await tx.timeEntry.delete({ where: { id: entryId } });
     else {
       const data: Prisma.TimeEntryUncheckedCreateInput = { ...input, ownerId, taskId };
+      // 纯文字时长不再入库：能解析就存秒数，解析不了直接报错，避免出现「0 分钟 · 有未解析用时」。
+      // 明确给了秒数时以秒数为准，rawText 只是旧客户端的传输字段。
+      if (input.durationSeconds == null && input.rawText !== undefined) {
+        const parsed = parseDurationInput(input.rawText ?? '');
+        if (parsed.error) fail('BAD_DURATION', parsed.error);
+        data.durationSeconds = parsed.seconds;
+      }
+      if (input.durationSeconds !== undefined || input.rawText !== undefined) data.rawText = null;
       if (input.durationSeconds !== undefined || input.rawText !== undefined) { data.startedAt = null; data.endedAt = null; }
       else { const start = input.startedAt === undefined ? previous?.startedAt : input.startedAt; const end = input.endedAt === undefined ? previous?.endedAt : input.endedAt;
         if (start && end) { const seconds = (new Date(end).getTime() - new Date(start).getTime()) / 1000; if (seconds < 0) fail('BAD_DURATION', '结束时间不能早于开始时间'); data.durationSeconds = seconds; data.rawText = null; } }
@@ -110,19 +120,34 @@ export async function changeTime(ownerId: string, taskId: string, raw: unknown, 
     await refreshDurationCompletion(tx, ownerId, taskId); return toDTO(tx, await ownedTask(tx, ownerId, taskId));
   });
 }
+const manualTimeInput = z.object({ durationSeconds: z.number().nonnegative().nullable().optional(), startedAt: z.iso.datetime().nullable().optional(), endedAt: z.iso.datetime().nullable().optional() }).strict();
+/**
+ * 实际用时只有「时长」和「起止时间」两种口径，一次只存一条。
+ * 之前的「分段」既让合计难以对账，也让切换口径变成三步操作；这里统一成整体替换。
+ */
+export async function manualTime(ownerId: string, taskId: string, raw: unknown) {
+  const input = manualTimeInput.parse(raw);
+  return transact(ownerId, async tx => {
+    await ownedTask(tx, ownerId, taskId);
+    const ranged = input.startedAt != null || input.endedAt != null;
+    if (ranged && (!input.startedAt || !input.endedAt)) fail('BAD_DURATION', '请同时填写开始和结束时间');
+    const seconds = ranged ? (Date.parse(input.endedAt!) - Date.parse(input.startedAt!)) / 1000 : input.durationSeconds ?? null;
+    if (seconds !== null && seconds < 0) fail('BAD_DURATION', '结束时间不能早于开始时间');
+    await tx.timeEntry.deleteMany({ where: { taskId, ownerId } });
+    if (seconds !== null) await tx.timeEntry.create({ data: { ownerId, taskId, durationSeconds: seconds, rawText: null, note: '', source: ranged ? 'manual-range' : 'manual-total', startedAt: ranged ? new Date(input.startedAt!) : null, endedAt: ranged ? new Date(input.endedAt!) : null } });
+    await refreshDurationCompletion(tx, ownerId, taskId);
+    return toDTO(tx, await ownedTask(tx, ownerId, taskId));
+  });
+}
 async function refreshDurationCompletion(tx: Tx, ownerId: string, id: string) {
   const task = await ownedTask(tx, ownerId, id); const total = task.entries.reduce((sum, e) => sum + (e.durationSeconds ?? 0), 0);
   await tx.task.update({ where: { id }, data: { version: { increment: 1 }, ...(task.completionMode === 'duration' && task.habitTargetSnapshot != null ? { completed: total >= task.habitTargetSnapshot * 60 } : {}) } });
 }
 export async function manualDuration(ownerId: string, taskId: string, raw: string) {
-  return transact(ownerId, async tx => {
-    const task = await ownedTask(tx, ownerId, taskId); if (task.entries.length > 1) fail('OPEN_SEGMENTS', '已有多段用时，请在详情中编辑');
-    if(task.entries.some(entry=>entry.startedAt||entry.endedAt))fail('OPEN_SEGMENTS','已按起止时间记录用时，请在详情中编辑或明确切换录入方式');
-    const numeric = raw.trim() === '' ? null : Number(raw); if (numeric !== null && Number.isFinite(numeric) && numeric < 0) fail('BAD_DURATION', '时长不能为负');
-    if (raw.trim() === '') await tx.timeEntry.deleteMany({ where: { taskId, ownerId } });
-    else { const data = { ownerId, taskId, durationSeconds: numeric !== null && Number.isFinite(numeric) ? numeric * 60 : null, rawText: numeric !== null && Number.isFinite(numeric) ? null : raw, source: 'manual-total', startedAt: null, endedAt: null }; if (task.entries[0]) await tx.timeEntry.update({ where: { id: task.entries[0].id }, data }); else await tx.timeEntry.create({ data }); }
-    await refreshDurationCompletion(tx, ownerId, taskId); return toDTO(tx, await ownedTask(tx, ownerId, taskId));
-  });
+  // 表格单元格与详情卡片走同一条路：直接替换实际用时，不再区分「第几段」。
+  const parsed = parseDurationInput(raw);
+  if (parsed.error) fail('BAD_DURATION', parsed.error);
+  return manualTime(ownerId, taskId, { durationSeconds: parsed.seconds });
 }
 
 export async function undoTaskMutation(ownerId:string,token:string){
@@ -151,6 +176,18 @@ export async function restoreTask(ownerId:string,id:string){
   const task=await tx.task.findFirst({where:{id,ownerId}});if(!task)fail('NOT_FOUND','事项不存在',404);
   await tx.task.update({where:{id},data:{deletedAt:null,version:{increment:1}}});
   await tx.habitOccurrence.updateMany({where:{ownerId,taskId:id},data:{suppressed:false}});
-  return toDTO(tx,await ownedTask(tx,ownerId,id));
+  // 只把记录本身恢复是不够的：所属计划或上级文件夹仍在回收站时，记录不会重新出现在总记录里。
+  const restoredNodeIds:string[]=[];
+  const start=task.dailyDocumentId??task.linkedDocumentId;
+  if(start){
+   let node=await tx.node.findFirst({where:{ownerId,id:start},select:{id:true,parentId:true,deletedAt:true}});
+   while(node){
+    if(node.deletedAt){await tx.node.update({where:{id:node.id},data:{deletedAt:null}});restoredNodeIds.unshift(node.id);}
+    const parentId=node.parentId;
+    node=parentId?await tx.node.findFirst({where:{ownerId,id:parentId},select:{id:true,parentId:true,deletedAt:true}}):null;
+   }
+   for(const nodeId of restoredNodeIds)await syncPlanMembership(tx,ownerId,nodeId);
+  }
+  return {...await toDTO(tx,await ownedTask(tx,ownerId,id)),restoredNodeIds};
  });
 }

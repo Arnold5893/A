@@ -15,7 +15,7 @@ export async function expandExportViews(content:EditorNode):Promise<EditorNode>{
  const expand=async(node:EditorNode):Promise<EditorNode>=>{
   if(node.type==='calendarView'||node.type==='recordView'){
    const rows=await tasks(node.type==='calendarView'?'calendar':'records');
-   return table([['日期','事项','完成','计划分钟','实际分钟','进度','标签','反思','安排开始','安排结束'],...rows.map(t=>[t.recordDate,t.title,t.completed?'✓':'',t.estimatedRaw??t.estimatedMinutes,t.hasRecordedTime?t.actualSeconds/60:'',t.progressPercent,t.tags.map(t=>t.name).join(', '),t.reflection,t.scheduledStart,t.scheduledEnd])]);
+   return table([['日期','事项','完成','计划分钟','实际分钟','标签','反思','安排开始','安排结束'],...rows.map(t=>[t.recordDate,t.title,t.completed?'✓':'',t.estimatedRaw??t.estimatedMinutes,t.hasRecordedTime?t.actualSeconds/60:'',t.tags.map(t=>t.name).join(', '),t.reflection,t.scheduledStart,t.scheduledEnd])]);
   }
   if(node.type==='documentCollection'){
    const data=await boot();const byId=new Map(data.nodes.map(n=>[n.id,n]));

@@ -1,4 +1,5 @@
 import type { FieldDTO } from '../contracts/index.js';
+import { coreProperties, type PropertyKind } from './properties.js';
 
 export const chronologicalSorting=()=>[{id:'recordDate',desc:false}];
 export function resolveRecordSorting(sorting:{id:string;desc:boolean}[]|undefined,rowOrder:readonly string[]=[]){
@@ -10,22 +11,19 @@ export function mergeRecordRowOrder(existing:readonly string[],before:readonly s
  return base.map(id=>visible.has(id)?after[index++]:id);
 }
 
-export type PropertyKind='text'|'number'|'date'|'duration'|'percent'|'checkbox'|'select'|'multi'|'tags'|'url'|'relation';
+export type {PropertyKind} from './properties.js';
 export interface RecordProperty {kind:PropertyKind;label:string;options?:string[]}
-const builtins:Record<string,RecordProperty>={
- title:{kind:'text',label:'标题'},recordDate:{kind:'date',label:'日期'},estimatedMinutes:{kind:'duration',label:'时长（分钟）'},actualSeconds:{kind:'duration',label:'时长（分钟）'},completed:{kind:'checkbox',label:'复选框'},progressPercent:{kind:'percent',label:'百分比'},tags:{kind:'tags',label:'标签'},reflection:{kind:'text',label:'文本'},linkedDocumentLabel:{kind:'relation',label:'文档引用'}
-};
-const labels:Record<PropertyKind,string>={text:'文本',number:'数字',date:'日期',duration:'时长',percent:'百分比',checkbox:'复选框',select:'单选',multi:'多选',tags:'标签',url:'网址',relation:'文档引用'};
+const kindLabels:Record<PropertyKind,string>={text:'文本',number:'数字',date:'日期',duration:'时长',checkbox:'复选框',select:'单选',multi:'多选',tags:'标签',url:'网址',relation:'文档引用'};
+const builtins:Record<string,RecordProperty>=Object.fromEntries(coreProperties.map(property=>[property.id,{kind:property.kind,label:kindLabels[property.kind]}]));
 export function recordProperty(id:string,fields:FieldDTO[]):RecordProperty|undefined{
- if(builtins[id])return builtins[id];const field=fields.find(field=>field.id===id);if(!field||!Object.hasOwn(labels,field.type))return;
- const kind=field.type as PropertyKind;return {kind,label:labels[kind],options:field.options};
+ if(builtins[id])return builtins[id];const field=fields.find(field=>field.id===id);if(!field||!Object.hasOwn(kindLabels,field.type))return;
+ const kind=field.type as PropertyKind;return {kind,label:kindLabels[kind],options:field.options};
 }
 export function sortDirections(kind:PropertyKind):readonly [string,string]{
  switch(kind){
   case 'date':return ['从旧到新','从新到旧'];
   case 'number':return ['从小到大','从大到小'];
   case 'duration':return ['从短到长','从长到短'];
-  case 'percent':return ['从低到高','从高到低'];
   case 'checkbox':return ['未勾选在前','已勾选在前'];
   case 'select':case 'multi':return ['按选项顺序','按选项逆序'];
   case 'tags':case 'relation':return ['按名称升序','按名称降序'];

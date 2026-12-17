@@ -11,10 +11,12 @@ export interface TimeEntryDTO { id: string; durationSeconds: number | null; rawT
 export interface TaskDTO {
   undoToken?: string; dailyDocumentId?: string | null; originalDate?: string | null; calendarOverride?: boolean | null; recordsOverride?: boolean | null;
   id: string; title: string; recordDate: string | null; scheduledStart: string | null; scheduledEnd: string | null;
-  estimatedMinutes: number | null; estimatedRaw: string | null; completed: boolean | null; progressPercent: number | null;
+  estimatedMinutes: number | null; estimatedRaw: string | null; completed: boolean | null;
   actualSeconds: number; hasRecordedTime: boolean; unparsedTimeEntryCount: number; timeEntryCount: number;
   reflectionComplete?:boolean; reflection: string | null; tags: { id: string; name: string }[]; habitId: string | null; linkedDocumentLabel: string | null;
   linkedDocumentId?: string | null; customValues: Record<string, Json>; version: number; directCalendar?: boolean; directRecords?: boolean; entries?: TimeEntryDTO[];
+  /** 未删除的评论条数；只在列表接口上计算，用于行内讨论入口。 */
+  commentCount?: number;
 }
 export interface GroupDTO { id: string; nodeIdInEditor: string; calendarEnabled: boolean; recordsEnabled: boolean }
 export interface TodayDTO { documentId:string|null;reason:'deleted'|'missing'|null;restoreNodeIds:string[] }
@@ -22,6 +24,7 @@ export interface HabitIssueDTO {habitId:string;title:string;taskId:string|null;k
 export interface DocumentDTO { nodeId: string; planDate: string | null; content: EditorNode; schemaVersion: number; version: number; includeHabits: boolean; calendarDefault: boolean; recordsDefault: boolean; groups: GroupDTO[]; tasks: TaskDTO[];habitIssues?:HabitIssueDTO[] }
 export interface HabitDTO { id: string; title: string; kind: string; targetMinutes: number | null; enabled: boolean; activeFrom: string; activeUntil?:string|null; daysOfWeek?:number[]; tags: string[] }
 export interface FieldDTO { id: string; name: string; type: string; options: string[] }
+export interface TrashedTaskDTO { id: string; title: string; recordDate: string | null; deletedAt: string; documentTitle: string | null; documentInTrash: boolean }
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
 export interface CloudStatus {user:UserDTO|null;enabled:boolean;paused:boolean;pending:boolean;pendingRevocations:number;lastPublished:string|null;error:string|null}
@@ -33,7 +36,7 @@ export const taskPatch = z.object({
   clientMutationId: id.optional(), confirmClearDate: z.boolean().optional(),
   expectedVersion: z.number().int().positive(), title: z.string().max(10000).optional(), recordDate: recordDate.nullable().optional(),
   completed: z.boolean().nullable().optional(), estimatedMinutes: z.number().nonnegative().nullable().optional(), estimatedRaw: z.string().max(200).nullable().optional(),
-  progressPercent: z.number().min(0).max(100).nullable().optional(), reflection: z.string().max(DOCUMENT_MAX_BYTES).refine(value=>new TextEncoder().encode(value).byteLength<=DOCUMENT_MAX_BYTES,'说明内容超过 10 MiB 限制').nullable().optional(),
+  reflection: z.string().max(DOCUMENT_MAX_BYTES).refine(value=>new TextEncoder().encode(value).byteLength<=DOCUMENT_MAX_BYTES,'说明内容超过 10 MiB 限制').nullable().optional(),
   scheduledStart: z.iso.datetime().nullable().optional(), scheduledEnd: z.iso.datetime().nullable().optional(), linkedDocumentId: id.nullable().optional(),
   directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), tags: z.array(z.string().min(1).max(100)).max(50).optional(), customValues: z.record(z.string(), z.json()).optional()
 }).strict();
@@ -60,10 +63,10 @@ export const operations = {
   bootstrap: ['GET', '/bootstrap'], tree: ['GET', '/tree'], createNode: ['POST', '/nodes'], updateNode: ['PATCH', '/nodes/:id'], deleteNode: ['DELETE', '/nodes/:id'], restoreNode: ['POST', '/nodes/:id/restore'],
   documentPreview: ['GET', '/documents/:id/preview'], document: ['GET', '/documents/:id'], saveDocument: ['PUT', '/documents/:id/content'], documentSettings: ['PATCH', '/documents/:id/settings'], duplicateDocument: ['POST', '/documents/:id/duplicate'], convertGroup: ['POST', '/documents/:id/convert-group'],
   folderSettings: ['PATCH', '/folders/:id/settings'],
-  permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'],
+  permanentlyDeleteNode: ['POST','/nodes/:id/permanently-delete'], trashTasks: ['GET','/trash/tasks'], permanentlyDeleteTask: ['DELETE','/trash/tasks/:id'], archivedFields: ['GET','/record-fields/archived'],
   habitMaintenance: ['POST','/habits/maintenance-document'],
   ensureDaily: ['POST', '/daily-plans/ensure'], ensureHabits: ['POST', '/documents/:id/habits/ensure'], repairHabit:['POST','/documents/:id/habits/:taskId/repair'], habitOccurrences: ['GET', '/habit-occurrences'], habits: ['GET', '/habits'], createHabit: ['POST', '/habits'], updateHabit: ['PATCH', '/habits/:id'], reorderHabits: ['POST', '/habits/reorder'], suppressHabit: ['POST', '/habit-occurrences/:id/suppress'], restoreHabit: ['POST', '/habit-occurrences/:id/restore'],
-  taskOptions: ['GET', '/tasks'], referenceTask: ['POST', '/documents/:id/reference-task'], createTask: ['POST', '/tasks'], updateTask: ['PATCH', '/tasks/:id'], deleteTask: ['DELETE', '/tasks/:id'], task: ['GET', '/tasks/:id'], addTime: ['POST', '/tasks/:id/time-entries'], updateTime: ['PATCH', '/tasks/:id/time-entries/:entryId'], deleteTime: ['DELETE', '/tasks/:id/time-entries/:entryId'], manualDuration: ['PUT', '/tasks/:id/manual-duration'],
+  taskOptions: ['GET', '/tasks'], referenceTask: ['POST', '/documents/:id/reference-task'], createTask: ['POST', '/tasks'], updateTask: ['PATCH', '/tasks/:id'], deleteTask: ['DELETE', '/tasks/:id'], task: ['GET', '/tasks/:id'], addTime: ['POST', '/tasks/:id/time-entries'], updateTime: ['PATCH', '/tasks/:id/time-entries/:entryId'], deleteTime: ['DELETE', '/tasks/:id/time-entries/:entryId'], manualDuration: ['PUT', '/tasks/:id/manual-duration'], manualTime: ['PUT', '/tasks/:id/time'],
   calendar: ['GET', '/calendar'], records: ['GET', '/records'], fields: ['GET', '/record-fields'], createField: ['POST', '/record-fields'], updateField: ['PATCH', '/record-fields/:id'], savePreference: ['PUT', '/view-preferences/:contextKey'], preference: ['GET', '/view-preferences/:contextKey'],
   tags: ['GET', '/tags'], createTag: ['POST', '/tags'], updateTag: ['PATCH', '/tags/:id'],
   shares: ['GET', '/shares'], share: ['POST', '/shares'], revokeShare: ['DELETE', '/shares/:id'], sharedFields: ['GET', '/shared/:ownerId/fields'], sharedRecords: ['GET', '/shared/:ownerId/records'], sharedTask: ['GET', '/shared/:ownerId/tasks/:id'],

@@ -33,7 +33,7 @@ test('总记录新增、属性可见性、行菜单评论删除与拖动排序',
   await expect(page.getByRole('button',{name:'待删除属性列菜单',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'日期列菜单',exact:true}).click();await expect(page.getByLabel('属性',{exact:true})).toHaveText('属性：日期');await page.locator('.record-column-sort').getByRole('button',{name:'排序',exact:true}).hover();await expect(page.getByRole('button',{name:'从旧到新',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'按“A → Z”排序',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'从新到旧',exact:true}).click();
   await page.getByRole('button',{name:'排序',exact:true}).click();await expect(page.getByRole('button',{name:'从新到旧',exact:true})).toHaveAttribute('aria-pressed','true');await page.getByRole('button',{name:'从旧到新',exact:true}).click();
-  await page.getByRole('button',{name:'计划时长列菜单',exact:true}).click();await expect(page.getByLabel('属性',{exact:true})).toHaveText('属性：时长（分钟）');await page.locator('.record-column-sort').getByRole('button',{name:'排序',exact:true}).hover();await expect(page.getByRole('button',{name:'从短到长',exact:true})).toBeVisible();await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'计划时长列菜单',exact:true}).click();await expect(page.getByLabel('属性',{exact:true})).toHaveText('属性：时长');await page.locator('.record-column-sort').getByRole('button',{name:'排序',exact:true}).hover();await expect(page.getByRole('button',{name:'从短到长',exact:true})).toBeVisible();await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'计划 / 事项列菜单',exact:true}).click();
   await expect(page.getByRole('button',{name:'在左侧插入',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'在右侧插入',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'删除',exact:true})).toBeDisabled();
   await expect(page.getByRole('button',{name:'按“A → Z”排序',exact:true})).toHaveCount(0);
@@ -61,17 +61,17 @@ test('总记录新增、属性可见性、行菜单评论删除与拖动排序',
   await expect(page.getByPlaceholder('输入事项标题后按 Enter 创建')).toHaveCount(0);
   await page.getByRole('button',{name:'关联资料列菜单',exact:true}).click();await page.getByRole('button',{name:'隐藏',exact:true}).click();await expect.poll(gap).toBeLessThan(2);
   const resizer=page.locator('th[data-column-id="title"] .column-resizer');const rect=await resizer.boundingBox();if(!rect)throw Error('Missing resizer');await page.mouse.move(rect.x+2,rect.y+20);await page.mouse.down();await page.mouse.move(rect.x+60,rect.y+20,{steps:4});await page.mouse.up();await expect.poll(gap).toBeLessThan(2);
-  await page.getByRole('button',{name:'属性可见性',exact:true}).click();
-  const visibility=page.getByRole('dialog',{name:'属性可见性',exact:true});
+  await page.getByRole('button',{name:'表格菜单',exact:true}).click();await page.getByRole('button',{name:'属性是否可见',exact:true}).click();
+  const visibility=page.getByRole('dialog',{name:'属性是否可见',exact:true});
   await visibility.getByRole('button',{name:'全部隐藏',exact:true}).click();await expect(page.locator('.record-table th')).toHaveCount(1);await expect(visibility.getByRole('button',{name:'隐藏属性：计划 / 事项',exact:true})).toBeDisabled();
-  await visibility.getByRole('button',{name:'全部显示',exact:true}).click();await expect(page.locator('.record-table th')).toHaveCount(9);
-  await visibility.getByLabel('搜索属性',{exact:true}).fill('进度');await expect(visibility.locator('.property-visibility-row')).toHaveCount(1);
-  await visibility.getByRole('button',{name:'隐藏属性：进度',exact:true}).click();await expect(page.locator('th[data-column-id="progressPercent"]')).toHaveCount(0);
-  await expect(visibility.getByRole('button',{name:'显示属性：进度',exact:true})).toBeVisible();await visibility.getByLabel('搜索属性',{exact:true}).fill('');await visibility.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));await page.screenshot({path:resolve('.local/records-properties.png')});await page.getByRole('button',{name:'关闭属性可见性',exact:true}).click();
+  await visibility.getByRole('button',{name:'全部显示',exact:true}).click();await expect(page.locator('.record-table th')).toHaveCount(8);
+  await visibility.getByLabel('搜索属性',{exact:true}).fill('标签');await expect(visibility.locator('.property-visibility-row')).toHaveCount(1);
+  await visibility.getByRole('button',{name:'隐藏属性：标签',exact:true}).click();await expect(page.locator('th[data-column-id="tags"]')).toHaveCount(0);
+  await expect(visibility.getByRole('button',{name:'显示属性：标签',exact:true})).toBeVisible();await visibility.getByLabel('搜索属性',{exact:true}).fill('');await visibility.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));await page.screenshot({path:resolve('.local/records-properties.png')});await visibility.getByRole('button',{name:'关闭',exact:true}).click();
   await page.getByRole('button',{name:'表格菜单',exact:true}).click();await expect(page.getByRole('button',{name:/显示列：/})).toHaveCount(0);await expect(page.getByRole('button',{name:'添加自定义列',exact:true})).toHaveCount(0);await page.keyboard.press('Escape');
-  await expect.poll(()=>page.evaluate(async()=>(await window.aDesktop!.request<{data:{settings:{visibility:Record<string,boolean>}}}>('preference',{contextKey:'records'})).data?.settings.visibility.progressPercent)).toBe(false);
-  await page.reload();await page.getByRole('button',{name:'总记录',exact:true}).first().click();await expect(page.getByRole('table')).toBeVisible();await expect(page.locator('th[data-column-id="progressPercent"]')).toHaveCount(0);
-  await page.getByRole('button',{name:'属性可见性',exact:true}).click();await page.getByRole('button',{name:'显示属性：进度',exact:true}).click();await expect(page.locator('th[data-column-id="progressPercent"]')).toHaveCount(1);await page.getByRole('button',{name:'关闭属性可见性',exact:true}).click();
+  await expect.poll(()=>page.evaluate(async()=>(await window.aDesktop!.request<{data:{settings:{visibility:Record<string,boolean>}}}>('preference',{contextKey:'records'})).data?.settings.visibility.tags)).toBe(false);
+  await page.reload();await page.getByRole('button',{name:'总记录',exact:true}).first().click();await expect(page.getByRole('table')).toBeVisible();await expect(page.locator('th[data-column-id="tags"]')).toHaveCount(0);
+  await page.getByRole('button',{name:'表格菜单',exact:true}).click();await page.getByRole('button',{name:'属性是否可见',exact:true}).click();await page.getByRole('dialog',{name:'属性是否可见',exact:true}).getByRole('button',{name:'显示属性：标签',exact:true}).click();await expect(page.locator('th[data-column-id="tags"]')).toHaveCount(1);await visibility.getByRole('button',{name:'关闭',exact:true}).click();
   const headerBounds=await page.locator('.record-header-actions').boundingBox(),tableBounds=await page.locator('.record-table').boundingBox();if(!headerBounds||!tableBounds)throw Error('Missing header actions');expect(Math.abs(headerBounds.y-tableBounds.y)).toBeLessThan(2);
   await page.screenshot({path:resolve('.local/records-controls.png')});
   const before=await page.locator('[data-record-row]').evaluateAll(els=>els.map(e=>e.getAttribute('data-record-row')));
@@ -80,14 +80,14 @@ test('总记录新增、属性可见性、行菜单评论删除与拖动排序',
   await expect(page.locator('[data-record-row]')).toHaveCount(before.length+1);
   const blankId=await page.locator('[data-record-row]').evaluateAll((elements,before)=>elements.map(element=>element.getAttribute('data-record-row')).find(id=>!before.includes(id)),before);const blank=page.locator(`[data-record-row="${blankId}"]`);
   await expect(blank.getByLabel('计划 / 事项')).toHaveValue('');await expect(blank.locator('.date-trigger')).toHaveText('2026-12-05');
-  for(const name of ['计划时长','实际时长','进度','标签','反思与记录'])await expect(blank.getByLabel(name,{exact:true})).toHaveValue('');
+  for(const name of ['计划时长','实际用时','标签','反思'])await expect(blank.getByLabel(name,{exact:true})).toHaveValue('');
   await expect(blank.locator('input[type="checkbox"]')).not.toBeChecked();
   await blank.locator('.date-trigger').click();await expect(page.locator('.date-picker').getByRole('textbox')).toHaveCount(0);await page.locator('.date-picker').getByRole('button',{name:'2026-12-06',exact:true}).click();await expect(blank.locator('.date-trigger')).toHaveText('2026-12-06');
-  await blank.getByLabel('实际时长',{exact:true}).fill('12');await blank.getByLabel('计划 / 事项',{exact:true}).click();
+  await blank.getByLabel('实际用时',{exact:true}).fill('12');await blank.getByLabel('计划 / 事项',{exact:true}).click();
   await expect.poll(()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{title:string;recordDate:string;actualSeconds:number}}>('task',{id})).data,blankId)).toMatchObject({title:'',recordDate:'2026-12-06',actualSeconds:720});
   await expect.poll(()=>page.evaluate(async()=>(await window.aDesktop!.request<{data:{settings:{rowOrder:string[]}}}>('preference',{contextKey:'records'})).data.settings.rowOrder??[])).toEqual([]);
   await page.reload();await page.getByRole('button',{name:'总记录',exact:true}).first().click();
-  const retained=page.locator(`[data-record-row="${blankId}"]`);await expect(retained.getByLabel('计划 / 事项')).toHaveValue('');await expect(retained.locator('.date-trigger')).toHaveText('2026-12-06');await expect(retained.getByLabel('实际时长',{exact:true})).toHaveValue('12');
+  const retained=page.locator(`[data-record-row="${blankId}"]`);await expect(retained.getByLabel('计划 / 事项')).toHaveValue('');await expect(retained.locator('.date-trigger')).toHaveText('2026-12-06');await expect(retained.getByLabel('实际用时',{exact:true})).toHaveValue('12');
   await retained.getByLabel('计划 / 事项').fill('底部新增验收');await retained.getByLabel('计划 / 事项').press('Tab');
   await expect.poll(()=>page.evaluate(async id=>(await window.aDesktop!.request<{data:{title:string}}>('task',{id})).data.title,blankId)).toBe('底部新增验收');
   await expect.poll(()=>page.locator('[data-record-row]').evaluateAll((els,id)=>els.map(e=>e.getAttribute('data-record-row')).filter(value=>value!==id),blankId)).toEqual(before);
@@ -102,9 +102,14 @@ test('总记录新增、属性可见性、行菜单评论删除与拖动排序',
   await added.getByRole('button',{name:'记录行菜单',exact:true}).click();
   await page.getByRole('button',{name:'评论',exact:true}).click();
   await page.getByLabel('评论内容',{exact:true}).fill('从记录行菜单发表评论');
-  await page.getByRole('button',{name:'发送',exact:true}).click();
+  await page.getByRole('button',{name:'发送评论',exact:true}).click();
   await expect(page.locator('.comment-main')).toContainText('从记录行菜单发表评论');
   await page.getByRole('button',{name:'关闭事项详情',exact:true}).click();
+  // 行内徽标一步打开同一个讨论区，不再需要先进详情。
+  await added.hover();await expect(added.locator('.row-discussion')).toHaveText('1');
+  await added.locator('.row-discussion').click();
+  await expect(page.locator('.discussion-popover')).toContainText('从记录行菜单发表评论');
+  await page.keyboard.press('Escape');await expect(page.locator('.discussion-popover')).toHaveCount(0);
   const drag=await added.locator('.row-drag').boundingBox(),first=await page.locator('[data-record-row]').first().boundingBox();
   if(!drag||!first)throw Error('Missing row drag bounds');
   await page.mouse.move(drag.x+drag.width/2,drag.y+drag.height/2);await page.mouse.down();await page.mouse.move(drag.x+drag.width/2,first.y+first.height/2,{steps:12});await page.mouse.up();
@@ -117,11 +122,11 @@ test('总记录新增、属性可见性、行菜单评论删除与拖动排序',
   await expect(page.locator(`[data-record-row="${addedId}"]`)).toHaveCount(0);
   await page.reload();await page.getByRole('button',{name:'总记录',exact:true}).first().click();
   await expect(page.getByRole('table')).toBeVisible();await expect(page.locator(`[data-record-row="${addedId}"]`)).toHaveCount(0);
-  await page.getByRole('button',{name:'进度列菜单',exact:true}).click();await expect(page.getByRole('button',{name:'删除',exact:true})).toBeEnabled();await page.getByRole('button',{name:'删除',exact:true}).click();await expect(page.locator('th[data-column-id="progressPercent"]')).toHaveCount(0);
-  await page.getByRole('button',{name:'属性可见性',exact:true}).click();await expect(page.getByRole('button',{name:/属性：进度/})).toHaveCount(0);await page.getByRole('button',{name:'关闭属性可见性',exact:true}).click();
-  await page.getByRole('button',{name:'表格菜单',exact:true}).click();await expect(page.getByRole('button',{name:'重置显示',exact:true})).toHaveCount(0);await page.keyboard.press('Escape');await expect(page.locator('th[data-column-id="progressPercent"]')).toHaveCount(0);
-  await expect.poll(()=>page.evaluate(async()=>(await window.aDesktop!.request<{data:{settings:{deletedColumns:string[]}}}>('preference',{contextKey:'records'})).data.settings.deletedColumns)).toContain('progressPercent');
-  await page.reload();await page.getByRole('button',{name:'总记录',exact:true}).first().click();await expect(page.getByRole('table')).toBeVisible();await expect(page.locator('th[data-column-id="progressPercent"]')).toHaveCount(0);
+  await page.getByRole('button',{name:'标签列菜单',exact:true}).click();await expect(page.getByRole('button',{name:'删除',exact:true})).toBeEnabled();await page.getByRole('button',{name:'删除',exact:true}).click();await expect(page.locator('th[data-column-id="tags"]')).toHaveCount(0);
+  await page.getByRole('button',{name:'表格菜单',exact:true}).click();await page.getByRole('button',{name:'属性是否可见',exact:true}).click();await expect(page.getByRole('button',{name:/属性：标签/})).toHaveCount(0);await visibility.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'表格菜单',exact:true}).click();await expect(page.getByRole('button',{name:'重置显示',exact:true})).toHaveCount(0);await page.keyboard.press('Escape');await expect(page.locator('th[data-column-id="tags"]')).toHaveCount(0);
+  await expect.poll(()=>page.evaluate(async()=>(await window.aDesktop!.request<{data:{settings:{deletedColumns:string[]}}}>('preference',{contextKey:'records'})).data.settings.deletedColumns)).toContain('tags');
+  await page.reload();await page.getByRole('button',{name:'总记录',exact:true}).first().click();await expect(page.getByRole('table')).toBeVisible();await expect(page.locator('th[data-column-id="tags"]')).toHaveCount(0);
 
  }finally{await app.close();}
 });

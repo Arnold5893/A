@@ -3,7 +3,7 @@ import type { TaskDTO } from '../../packages/contracts/index.js';
 import { timestamp } from '../../packages/date/index.js';
 import { daySegments,layoutTimeDay } from '../../apps/desktop/src/renderer/features/views/time-grid-layout';
 const date='2026-12-04',zone='Asia/Shanghai';
-function task(id:string,start:string,end:string):TaskDTO{return {id,title:id,recordDate:date,scheduledStart:timestamp(date,start,zone),scheduledEnd:timestamp(date,end,zone),estimatedMinutes:null,estimatedRaw:null,completed:false,progressPercent:null,actualSeconds:0,hasRecordedTime:false,unparsedTimeEntryCount:0,timeEntryCount:0,reflection:null,tags:[],habitId:null,linkedDocumentLabel:null,customValues:{},version:1};}
+function task(id:string,start:string,end:string):TaskDTO{return {id,title:id,recordDate:date,scheduledStart:timestamp(date,start,zone),scheduledEnd:timestamp(date,end,zone),estimatedMinutes:null,estimatedRaw:null,completed:false,actualSeconds:0,hasRecordedTime:false,unparsedTimeEntryCount:0,timeEntryCount:0,reflection:null,tags:[],habitId:null,linkedDocumentLabel:null,customValues:{},version:1};}
 const layout=(tasks:TaskDTO[],width=140,hour=108,mode:'day'|'week'='week')=>layoutTimeDay(daySegments(tasks,date,zone),width,hour,mode);
 describe('真实时间与文字范围分别布局',()=>{
   it('1分钟和3分钟相邻但不重叠：标记准确、标签不遮挡、共享一条时间泳道',()=>{
