@@ -1,5 +1,5 @@
 import type { EditorNode } from '../../../../packages/contracts/index.js';
-import { transact } from '../db/index.js';
+import { db, transact } from '../db/index.js';
 import { activeNodeIds, json } from './common.js';
 import { syncReferences } from './documents.js';
 import { attachPlacement, detachPlacement } from './plan-placement.js';
@@ -8,9 +8,12 @@ import { scopeWhere } from './scope.js';
 
 /** Owner-serialized, atomic, repeatable repair. Never guess from document names. */
 export async function repairPlanCompatibility(ownerId:string){
+ const contextKey='plan-compatibility-v1';
+ const where={ownerId_contextKey:{ownerId,contextKey}};
+ const completed=await db.viewPreference.findUnique({where,select:{settings:true}});
+ if(completed)return completed.settings;
  return transact(ownerId,async tx=>{
-  const contextKey='plan-compatibility-v1';
-  const previous=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey}}});
+  const previous=await tx.viewPreference.findUnique({where});
   if(previous)return previous.settings;
   const warnings:{taskId?:string;documentId?:string;reason:string}[]=[];
   const active=[...await activeNodeIds(tx,ownerId)];

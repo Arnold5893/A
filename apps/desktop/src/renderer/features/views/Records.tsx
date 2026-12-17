@@ -64,9 +64,12 @@ export function Records({embedded=false,sharedOwner}:{embedded?:boolean;sharedOw
    // Include unloaded pages before appending, so pagination cannot put the new row in the middle.
    const ids=orderedRows.map(row=>row.original.id);let cursor=query.data?.pages.at(-1)?.meta.nextCursor;
    if(!pref.sorting.length&&pref.rowOrder?.length)while(cursor){const page=await listApi<TaskDTO>('records',{...dateRange,q:search,hideHabits:pref.hideHabits,completion:pref.completion,limit:200,cursor});ids.push(...page.data.map(task=>task.id));cursor=page.meta.nextCursor;}
-   const task=await api<TaskDTO>('createTask',{id:draftId.current??(draftId.current=crypto.randomUUID()),title:'',recordDate:today(bootstrap.user.timezone),directRecords:true});
+   const recordDate=dateFilter.mode==='custom'&&dateRange.start&&dateRange.start===dateRange.end
+    ?dateRange.start:today(bootstrap.user.timezone);
+   const task=await api<TaskDTO>('createTask',{id:draftId.current??(draftId.current=crypto.randomUUID()),title:'',recordDate,directRecords:true});
    draftId.current=null;
-   if((dateRange.start&&currentDate<dateRange.start)||(dateRange.end&&currentDate>dateRange.end))notify('已创建今天的记录，当前时间筛选未包含今天');
+   if((dateRange.start&&recordDate<dateRange.start)||(dateRange.end&&recordDate>dateRange.end))notify('已创建今天的记录，当前时间筛选未包含今天');
+   else if(search.trim()||pref.completion==='completed')notify('已新建记录，当前筛选未显示空白待办');
    if(!pref.sorting.length&&pref.rowOrder?.length){const next={...pref,rowOrder:[...new Set([...(pref.rowOrder??[]),...ids].filter(id=>id!==task.id)),task.id]};pendingPreference.current=next;setPref(next);await persistPreference(next);}
   }finally{creatingRef.current=false;invalidate();}
  };

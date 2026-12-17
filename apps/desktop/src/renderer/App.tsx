@@ -64,7 +64,19 @@ function Workspace({onLogout}:{onLogout:()=>void}){
  const navigate=useCallback((next:Route)=>{if(!canLeaveView())return;setDetail(null);if(next.kind==='today')setSelectedPlanDate(null);setRoute(next);},[]);const refresh=useCallback(()=>query.refetch(),[query.refetch]);
  useEffect(()=>{const clear=()=>{setDetail(value=>value?.sharedOwner?null:value);setRoute(value=>value.kind==='shared'?{kind:'today'}:value);};window.addEventListener('a:cloud-logout',clear);return()=>window.removeEventListener('a:cloud-logout',clear);},[]);
  const [todayDate,setTodayDate]=useState('');const dayRef=useRef('');
- useEffect(()=>{if(!data)return;const update=()=>{const next=today(data.user.timezone);if(dayRef.current&&dayRef.current!==next)setSelectedPlanDate(null);dayRef.current=next;setTodayDate(next);};update();const timer=setInterval(update,1000);window.addEventListener('focus',update);return()=>{clearInterval(timer);window.removeEventListener('focus',update);};},[data?.user.timezone]);
+ useEffect(()=>{
+  if(!data)return;
+  let timer:ReturnType<typeof setTimeout>;
+  const update=()=>{
+   clearTimeout(timer);
+   const next=today(data.user.timezone);
+   if(dayRef.current&&dayRef.current!==next)setSelectedPlanDate(null);
+   dayRef.current=next;setTodayDate(next);
+   timer=setTimeout(update,60000-Date.now()%60000);
+  };
+  update();window.addEventListener('focus',update);
+  return()=>{clearTimeout(timer);window.removeEventListener('focus',update);};
+ },[data?.user.timezone]);
  const planDate=selectedPlanDate??todayDate;
  const planKey=['today',data?.user.id,data?.user.timezone,data?.settings.dailyPlanFolderId];
  const currentDay=useQuery({queryKey:[...planKey,todayDate],queryFn:()=>api<TodayDTO>('resolveToday',{date:todayDate}),enabled:!!data&&!!todayDate});

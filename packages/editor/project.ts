@@ -43,6 +43,7 @@ interface PrevRef {
   used: boolean;
 }
 interface ParseState {
+  byId: Map<string, PrevRef>;
   prev: PrevRef[];
   taskTitle?: (taskId: string) => string | undefined;
   taskVersion?: (taskId: string) => number | undefined;
@@ -160,7 +161,10 @@ function block(node: EditorNode, options?: TextProjectionOptions): string[] {
     case 'taskReference': {
       const taskId = String(node.attrs?.taskId ?? '');
       const title = typeof node.attrs?.draftTitle === 'string' ? node.attrs.draftTitle : options?.taskTitle?.(taskId);
-      return [typeof title === 'string' ? '- [ ] ' + encodeTitle(title) + ' ^t=' + taskId : '- ^t=' + taskId];
+      if (typeof title === 'string') return ['- [ ] ' + encodeTitle(title) + ' ^t=' + taskId];
+      // 已删除/不可用的事项：有标题解析上下文时直接隐藏，不能把内部 ^t= 锚点当正文露给用户。
+      // 没有解析上下文时仍保留占位行，供结构往返测试和纯文本投影使用。
+      return options?.taskTitle ? [] : ['- ^t=' + taskId];
     }
     case 'image': return [imageText(node)];
     case 'childDocument': return [fenceFor(node), ':::'];
@@ -237,7 +241,7 @@ function parseState(context?: FromTextContext): ParseState {
     node.content?.forEach(child => visit(child, current));
   };
   if (context?.previous) visit(context.previous);
-  return { prev: refs, taskTitle: context?.taskTitle, taskVersion: context?.taskVersion };
+  return { prev: refs, byId: new Map(refs.map(ref => [ref.taskId, ref])), taskTitle: context?.taskTitle, taskVersion: context?.taskVersion };
 }
 
 function takeFence(source: string[], start: number): { inner: string[]; end: number } {
@@ -282,7 +286,10 @@ function parsePlanItems(inner: string[], state: ParseState, groupId?: string): E
       const identity = /\^t=([\w-]+)\s*$/.exec(line);
       if (identity) usedIds.add(identity[1]);
     }
-    for (const ref of state.prev) if (usedIds.has(ref.taskId)) ref.used = true;
+    for (const id of usedIds) {
+      const ref = state.byId.get(id);
+      if (ref) ref.used = true;
+    }
     const out: EditorNode[] = [];
     for (const line of inner) {
       if (isBlank(line)) continue;
@@ -292,7 +299,7 @@ function parsePlanItems(inner: string[], state: ParseState, groupId?: string): E
       const title = decodeTitle((identity ? raw.slice(0, identity.index) : raw).replace(/\s+$/, ''));
       if (identity) {
         const taskId = identity[1];
-        const prev = state.prev.find(ref => ref.taskId === taskId);
+        const prev = state.byId.get(taskId);
         const known = state.taskTitle?.(taskId);
         let draftTitle: string | undefined;
         if (title !== '' && (known === undefined || title !== known)) draftTitle = title;

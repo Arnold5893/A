@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {RotateCcw,Trash2} from 'lucide-react';
 import type {TaskDTO,TreeNode,TrashedTaskDTO} from '../../../../../../packages/contracts/index.js';
@@ -21,10 +21,18 @@ export function TrashCard({open,onOpenChange}:{open:boolean;onOpenChange:(value:
  const path=(item:TreeNode)=>{const names:string[]=[];let p=item.parentId;const visited=new Set<string>();while(p&&!visited.has(p)){visited.add(p);const n=byId.get(p);if(!n)break;names.unshift(n.title);p=n.parentId;}return names.join(' / ')||'个人空间';};
  const items=bootstrap.nodes.filter(n=>!active.has(n.id)).filter(n=>n.title.toLowerCase().includes(search.toLowerCase())&&(type==='all'||n.kind===type));
  const deletedTasks=(records.data??[]).filter(task=>task.title.toLowerCase().includes(search.toLowerCase()));
+ const autoTab=useRef(false);
+ // 刚删了记录来回收站时，文件页是空的；自动切到记录页，避免以为没有删掉。
+ useEffect(()=>{
+  if(!open){autoTab.current=false;return;}
+  if(autoTab.current||records.isFetching||!records.isSuccess)return;
+  autoTab.current=true;
+  if(!search&&type==='all')setTab(items.length===0&&deletedTasks.length>0?'records':'files');
+ },[open,records.isSuccess,records.isFetching,search,type,items.length,deletedTasks.length]);
  return <><Modal wide open={open} onOpenChange={onOpenChange} title="回收站">
   <div className="trash-tabs" role="tablist" aria-label="回收站类型切换">
-   <button role="tab" aria-selected={tab==='files'} className={tab==='files'?'selected':''} onClick={()=>setTab('files')}>文件</button>
-   <button role="tab" aria-selected={tab==='records'} className={tab==='records'?'selected':''} onClick={()=>setTab('records')}>记录{deletedTasks.length?` · ${deletedTasks.length}`:''}</button>
+   <button role="tab" aria-selected={tab==='files'} className={tab==='files'?'selected':''} onClick={()=>{autoTab.current=true;setTab('files');}}>文件</button>
+   <button role="tab" aria-selected={tab==='records'} className={tab==='records'?'selected':''} onClick={()=>{autoTab.current=true;setTab('records');}}>记录{deletedTasks.length?` · ${deletedTasks.length}`:''}</button>
   </div>
   <div className="trash-filters"><input aria-label="搜索回收站" placeholder="搜索" value={search} onChange={e=>setSearch(e.target.value)}/>{tab==='files'&&<select aria-label="回收站类型" value={type} onChange={e=>setType(e.target.value)}><option value="all">所有类型</option><option value="document">文档</option><option value="folder">文件夹</option></select>}{skip&&<button className="button subtle" disabled={pending} onClick={()=>void run(()=>remember(false))}>恢复删除确认</button>}</div>
   {tab==='files'?<div className="trash-results">{items.map(node=><div className="trash-card-row" key={node.id}><div><strong>{node.title||'未命名'}</strong><small>{path(node)}</small></div><span className="spacer"/><IconButton disabled={pending} label={`恢复 ${node.title}`} onClick={()=>void run(async()=>{await api('restoreNode',{id:node.id});await refresh();})}><RotateCcw size={17}/></IconButton><IconButton disabled={pending} className="danger" label={`永久删除 ${node.title}`} onClick={()=>{if(skip)void run(()=>remove(node));else{setDontAsk(false);setConfirm(node);}}}><Trash2 size={17}/></IconButton></div>)}{!items.length&&<div className="empty-state">没有符合条件的内容</div>}</div>

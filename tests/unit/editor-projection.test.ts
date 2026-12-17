@@ -124,6 +124,19 @@ describe('编辑器文本投影', () => {
     expect(restored.content![0].content![0].attrs).not.toHaveProperty('draftTitle');
   });
 
+  it('已删除事项的引用在带标题解析投影时隐藏，不暴露内部 ^t= 锚点', () => {
+    const source = doc({
+      type: 'recordGroup',
+      attrs: { groupId: 'g-1', presentation: 'todo' },
+      content: [
+        { type: 'taskReference', attrs: { taskId: 't-keep' } },
+        { type: 'taskReference', attrs: { taskId: 't-deleted' } }
+      ]
+    });
+    const projected = toText(source, { taskTitle: id => (id === 't-keep' ? '保留事项' : undefined) });
+    expect(projected).toBe('::: plan groupId=g-1 presentation=todo\n- [ ] 保留事项 ^t=t-keep\n:::');
+  });
+
   it('改过标题的已有事项带版本号成为草稿，新写的事项行沿用上次的身份', () => {
     const edited = fromText('::: plan groupId=g-1\n- [ ] 改成这个 ^t=t-1\n:::', { taskTitle: () => '已有事项', taskVersion: () => 3 });
     expect(edited.content![0].content![0].attrs).toMatchObject({ taskId: 't-1', draftTitle: '改成这个', draftVersion: 3 });

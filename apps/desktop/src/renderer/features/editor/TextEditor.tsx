@@ -49,7 +49,7 @@ export interface TextContextInfo {
 export type TableAction = 'row-above' | 'row-below' | 'row-delete' | 'col-left' | 'col-right' | 'col-delete' | 'align-left' | 'align-center' | 'align-right' | 'delete-table';
 
 export interface TextEditorApi {
-  focus: () => void;
+  focus: (where?: 'start' | 'end') => void;
   getText: () => string;
   setText: (text: string) => void;
   insertSnippet: (snippet: string, caretOffset?: number) => void;
@@ -318,7 +318,7 @@ function deleteEmptyPlanTask(view: EditorView, runtime: Runtime): boolean {
   const match = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]?(.*)$/.exec(line.text);
   if (!match) return false;
   const identity = /\s+\^t=([\w-]+)\s*$/.exec(line.text);
-  const title = match[1].replace(/\s+\^t=[\w-]+\s*$/, '');
+  const title = match[1].replace(/(?:^|\s+)\^t=[\w-]+\s*$/, '');
   if (title.trim()) return false;
   if (identity) runtime.getCallbacks().markTaskDeleted?.(identity[1]);
   deleteDocumentLine(view, line.number, plan.openLine);
@@ -467,11 +467,26 @@ class CheckboxWidget extends WidgetType {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.className = 'cm-md-checkbox';
+    box.addEventListener('mousedown', event => event.preventDefault());
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-md-checkbox-wrap';
+    wrap.contentEditable = 'false';
+    wrap.append(box);
+    this.bind(box, view);
+    return wrap;
+  }
+  updateDOM(dom: HTMLElement, view: EditorView, previous: this) {
+    // 保存补入身份、行位置变化时保留原生控件；切换选中值时避免浏览器回滚被取消的 click。
+    const box = dom.firstElementChild;
+    if (!(box instanceof HTMLInputElement) || previous.checked !== this.checked) return false;
+    this.bind(box, view);
+    return true;
+  }
+  private bind(box: HTMLInputElement, view: EditorView) {
     box.checked = this.checked;
     box.disabled = this.disabled;
     box.setAttribute('aria-label', this.taskId ? '完成事项' : '完成待办');
-    box.addEventListener('mousedown', event => event.preventDefault());
-    box.addEventListener('click', event => {
+    box.onclick = event => {
       event.preventDefault();
       event.stopPropagation();
       if (this.disabled) return;
@@ -481,21 +496,15 @@ class CheckboxWidget extends WidgetType {
       }
       // 正文里的普通待办改源码里的勾选字符
       view.dispatch({ changes: { from: this.markerFrom + 1, to: this.markerFrom + 2, insert: this.checked ? ' ' : 'x' } });
-    });
-    if (this.taskId) {
-      box.addEventListener('keydown', event => {
-        if (event.key !== 'Backspace' && event.key !== 'Delete') return;
-        event.preventDefault();
-        event.stopPropagation();
-        this.runtime.getCallbacks().markTaskDeleted?.(this.taskId!);
-        removePlanTaskLine(view, this.taskId!);
-      });
-    }
-    const wrap = document.createElement('span');
-    wrap.className = 'cm-md-checkbox-wrap';
-    wrap.contentEditable = 'false';
-    wrap.append(box);
-    return wrap;
+    };
+    const id = this.taskId;
+    box.onkeydown = id ? event => {
+      if (event.isComposing || (event.key !== 'Backspace' && event.key !== 'Delete')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.runtime.getCallbacks().markTaskDeleted?.(id);
+      removePlanTaskLine(view, id);
+    } : null;
   }
   ignoreEvent() { return true; }
 }
@@ -905,7 +914,7 @@ function escapeTablePipe(cell: string): string {
 function serializeTable(rows: string[][], aligns: TableAlign[]): string {
   const width = Math.max(1, aligns.length, ...rows.map(row => row.length));
   const rowText = (row: string[]) => Array.from({ length: width }, (_, index) => escapeTablePipe(row[index] ?? '')).join(' | ');
-  const separator = Array.from({ length: width }, (_, index) => aligns[index] === 'center' ? ':---' : aligns[index] === 'left' ? ':---' : aligns[index] === 'right' ? '---:' : '---').join(' | ');
+  const separator = Array.from({ length: width }, (_, index) => aligns[index] === 'center' ? ':---:' : aligns[index] === 'left' ? ':---' : aligns[index] === 'right' ? '---:' : '---').join(' | ');
   const body = rows.slice(1).map(row => '| ' + rowText(row) + ' |');
   return ['| ' + rowText(rows[0] ?? []) + ' |', '| ' + separator + ' |', ...body].join('\n');
 }
@@ -920,12 +929,47 @@ function tableColumnAt(lineText: string, offset: number): number {
   return Math.max(0, leading ? pipes - 1 : pipes);
 }
 
+type TableSelectionAxis = 'row' | 'column';
+
+interface TableSelection {
+  axis: TableSelectionAxis;
+  index: number;
+}
+
+interface TableDragState {
+  axis: TableSelectionAxis;
+  from: number;
+  wasSelected: boolean;
+  startX: number;
+  startY: number;
+  active: boolean;
+  insert: number;
+}
+
+interface TableDomRefs {
+  wrapper: HTMLElement;
+  grid: HTMLElement;
+  table: HTMLTableElement;
+  head: HTMLTableSectionElement;
+  body: HTMLTableSectionElement;
+  rowHandles: HTMLElement;
+  colHandles: HTMLElement;
+  dropLine: HTMLElement;
+  selectionBox: HTMLElement;
+}
+
 interface TableState {
   rows: string[][];
   aligns: TableAlign[];
   table: HTMLTableElement | null;
   tbody: HTMLTableSectionElement | null;
   composing: boolean;
+  selection: TableSelection | null;
+  drag: TableDragState | null;
+  dom: TableDomRefs | null;
+  rebuilding: boolean;
+  layoutFrame: number | null;
+  resizeObserver: ResizeObserver | null;
 }
 
 const tableStatesByRuntime = new WeakMap<Runtime, Map<number, TableState>>();
@@ -944,13 +988,26 @@ function tableStateFor(runtime: Runtime, from: number, rows: string[][], aligns:
     && existing.rows.length === rows.length && existing.rows.every((row, r) => row.length === rows[r].length && row.every((value, c) => value === rows[r][c]))) {
     return existing;
   }
-  const state: TableState = { rows: rows.map(row => [...row]), aligns: [...aligns], table: null, tbody: null, composing: false };
+  const state: TableState = {
+    rows: rows.map(row => [...row]),
+    aligns: [...aligns],
+    table: null,
+    tbody: null,
+    composing: false,
+    selection: null,
+    drag: null,
+    dom: null,
+    rebuilding: false,
+    layoutFrame: null,
+    resizeObserver: null
+  };
   map.set(from, state);
   return state;
 }
 
 class TableWidget extends WidgetType {
   focusHint: TableFocusHint | null = null;
+  private view: EditorView | null = null;
 
   constructor(readonly from: number, readonly state: TableState) {
     super();
@@ -1031,6 +1088,7 @@ class TableWidget extends WidgetType {
     if (!this.state.rows[row] || this.state.rows[row][col] === value) return false;
     this.state.rows[row][col] = value;
     this.sync(view);
+    this.scheduleLayout();
     return true;
   }
 
@@ -1062,24 +1120,344 @@ class TableWidget extends WidgetType {
     return true;
   }
 
+  columnCount(): number {
+    return Math.max(1, this.state.aligns.length, ...this.state.rows.map(row => row.length));
+  }
+
   appendRow(view: EditorView): number {
-    const cols = Math.max(1, this.state.aligns.length, ...this.state.rows.map(row => row.length));
+    const cols = this.columnCount();
     this.state.rows.push(Array.from({ length: cols }, () => ''));
     const rowIndex = this.state.rows.length - 1;
     this.state.tbody?.appendChild(this.buildRow('td', rowIndex));
+    this.clearSelection();
+    this.renderHandles();
     this.sync(view);
+    this.scheduleLayout();
     return rowIndex;
   }
 
   addColumn(view: EditorView): number {
-    const cols = Math.max(1, this.state.aligns.length, ...this.state.rows.map(row => row.length));
+    const cols = this.columnCount();
     this.state.aligns.push(null);
     this.state.rows.forEach((row, rowIndex) => {
       row.push('');
       this.state.table?.rows[rowIndex]?.appendChild(this.buildCell(rowIndex === 0 ? 'th' : 'td', rowIndex, cols));
     });
+    this.clearSelection();
+    this.renderHandles();
     this.sync(view);
+    this.scheduleLayout();
     return cols;
+  }
+
+  rowElements(): HTMLTableRowElement[] {
+    const dom = this.state.dom;
+    if (!dom) return [];
+    const rows: HTMLTableRowElement[] = [];
+    const head = dom.head.rows[0];
+    if (head) rows.push(head);
+    for (const row of Array.from(dom.body.rows)) rows.push(row);
+    return rows;
+  }
+
+  firstRowCells(): HTMLElement[] {
+    const dom = this.state.dom;
+    const head = dom?.head.rows[0];
+    return head ? Array.from(head.cells) as HTMLElement[] : [];
+  }
+
+  renderHandles() {
+    const dom = this.state.dom;
+    if (!dom) return;
+    dom.rowHandles.replaceChildren();
+    dom.colHandles.replaceChildren();
+    const rows = this.state.rows.length;
+    const cols = this.columnCount();
+    for (let index = 0; index < rows; index++) dom.rowHandles.append(this.makeHandle('row', index));
+    for (let index = 0; index < cols; index++) dom.colHandles.append(this.makeHandle('column', index));
+    this.applySelection();
+    this.layoutHandles();
+  }
+
+  makeHandle(axis: TableSelectionAxis, index: number): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.tabIndex = -1;
+    button.className = `cm-md-table-handle ${axis === 'row' ? 'cm-md-table-row-handle' : 'cm-md-table-col-handle'}`;
+    button.dataset.handle = axis;
+    button.dataset.index = String(index);
+    if (axis === 'row') { button.dataset.row = String(index); button.dataset.col = '0'; }
+    else { button.dataset.col = String(index); button.dataset.row = '0'; }
+    button.title = axis === 'row'
+      ? '点击选中整行，拖动调整顺序；选中后按 Delete 或 Backspace 删除'
+      : '点击选中整列，拖动调整顺序；选中后按 Delete 或 Backspace 删除';
+    button.setAttribute('aria-label', axis === 'row' ? `第 ${index + 1} 行` : `第 ${index + 1} 列`);
+    button.setAttribute('aria-pressed', 'false');
+    button.innerHTML = '<span class="cm-md-table-grip" aria-hidden="true"></span>';
+    button.addEventListener('mousedown', event => this.startHandleDrag(event, axis, index, button));
+    button.addEventListener('contextmenu', () => {
+      // 右键列/行手柄时先选中对应的行/列，让随后弹出的表格菜单作用在这一行/列上。
+      // 不拦截冒泡，DocumentEditor 仍会从这里打开表格右键菜单。
+      this.select(axis, index);
+    });
+    return button;
+  }
+
+  layoutHandles() {
+    const dom = this.state.dom;
+    if (!dom || !dom.wrapper.isConnected) return;
+    const rowButtons = Array.from(dom.rowHandles.children) as HTMLElement[];
+    const rowRect = dom.rowHandles.getBoundingClientRect();
+    this.rowElements().forEach((row, index) => {
+      const button = rowButtons[index];
+      if (!button) return;
+      const rect = row.getBoundingClientRect();
+      button.style.top = `${Math.round(rect.top - rowRect.top)}px`;
+      button.style.height = `${Math.round(rect.height)}px`;
+    });
+    const colButtons = Array.from(dom.colHandles.children) as HTMLElement[];
+    const colRect = dom.colHandles.getBoundingClientRect();
+    this.firstRowCells().forEach((cell, index) => {
+      const button = colButtons[index];
+      if (!button) return;
+      const rect = cell.getBoundingClientRect();
+      button.style.left = `${Math.round(rect.left - colRect.left)}px`;
+      button.style.width = `${Math.round(rect.width)}px`;
+    });
+    this.layoutSelectionBox();
+  }
+
+  scheduleLayout() {
+    if (this.state.layoutFrame !== null) return;
+    this.state.layoutFrame = requestAnimationFrame(() => {
+      this.state.layoutFrame = null;
+      this.layoutHandles();
+    });
+  }
+
+  select(axis: TableSelectionAxis, index: number) {
+    this.state.selection = { axis, index };
+    this.applySelection();
+  }
+
+  clearSelection() {
+    if (!this.state.selection) return;
+    this.state.selection = null;
+    this.applySelection();
+  }
+
+  applySelection() {
+    const dom = this.state.dom;
+    if (!dom) return;
+    const selection = this.state.selection;
+    for (const cell of Array.from(dom.table.querySelectorAll<HTMLElement>('.cm-md-table-cell'))) {
+      const row = Number(cell.dataset.row);
+      const col = Number(cell.dataset.col);
+      const on = !!selection && (selection.axis === 'row' ? row === selection.index : col === selection.index);
+      cell.classList.toggle('cm-md-table-selected', on);
+    }
+    for (const handle of Array.from(dom.wrapper.querySelectorAll<HTMLElement>('.cm-md-table-handle'))) {
+      const index = Number(handle.dataset.index);
+      const on = !!selection && handle.dataset.handle === selection.axis && index === selection.index;
+      handle.classList.toggle('is-selected', on);
+      handle.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    dom.wrapper.classList.toggle('has-selection', !!selection);
+    this.layoutSelectionBox();
+  }
+
+  /** 选中整行/整列时，用一层圆角描边把整块圈出来（模仿 Obsidian 的表格选中框）。 */
+  layoutSelectionBox() {
+    const dom = this.state.dom;
+    const selection = this.state.selection;
+    if (!dom) return;
+    if (!selection) {
+      dom.selectionBox.style.display = 'none';
+      return;
+    }
+    const gridRect = dom.grid.getBoundingClientRect();
+    const tableRect = dom.table.getBoundingClientRect();
+    let left: number;
+    let top: number;
+    let width: number;
+    let height: number;
+    if (selection.axis === 'row') {
+      const row = this.rowElements()[selection.index];
+      if (!row) { dom.selectionBox.style.display = 'none'; return; }
+      const rect = row.getBoundingClientRect();
+      left = tableRect.left - gridRect.left;
+      top = rect.top - gridRect.top;
+      width = tableRect.width;
+      height = rect.height;
+    } else {
+      const cell = this.firstRowCells()[selection.index];
+      if (!cell) { dom.selectionBox.style.display = 'none'; return; }
+      const rect = cell.getBoundingClientRect();
+      left = rect.left - gridRect.left;
+      top = tableRect.top - gridRect.top;
+      width = rect.width;
+      height = tableRect.height;
+    }
+    const box = dom.selectionBox;
+    box.style.display = 'block';
+    box.style.left = `${Math.round(left) - 1}px`;
+    box.style.top = `${Math.round(top) - 1}px`;
+    box.style.width = `${Math.round(width) + 2}px`;
+    box.style.height = `${Math.round(height) + 2}px`;
+  }
+
+  focusSelectedHandle() {
+    const dom = this.state.dom;
+    const selection = this.state.selection;
+    if (!dom || !selection) return;
+    const handle = dom.wrapper.querySelector<HTMLElement>(`.cm-md-table-handle[data-handle="${selection.axis}"][data-index="${selection.index}"]`);
+    handle?.focus({ preventScroll: true });
+  }
+
+  showDropLine(x: number, y: number, width: number, height: number) {
+    const dom = this.state.dom;
+    if (!dom) return;
+    const line = dom.dropLine;
+    line.style.display = 'block';
+    line.style.left = `${Math.round(x)}px`;
+    line.style.top = `${Math.round(y)}px`;
+    line.style.width = `${Math.round(width)}px`;
+    line.style.height = `${Math.round(height)}px`;
+  }
+
+  hideDropLine() {
+    const dom = this.state.dom;
+    if (dom) dom.dropLine.style.display = 'none';
+  }
+
+  startHandleDrag(event: MouseEvent, axis: TableSelectionAxis, index: number, button: HTMLButtonElement) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const wasSelected = !!this.state.selection && this.state.selection.axis === axis && this.state.selection.index === index;
+    this.select(axis, index);
+    try { button.focus({ preventScroll: true }); } catch { button.focus(); }
+    const drag: TableDragState = { axis, from: index, wasSelected, startX: event.clientX, startY: event.clientY, active: false, insert: index };
+    this.state.drag = drag;
+    const onMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - drag.startX;
+      const dy = moveEvent.clientY - drag.startY;
+      if (!drag.active && Math.hypot(dx, dy) < 4) return;
+      if (!drag.active) {
+        drag.active = true;
+        this.state.dom?.wrapper.classList.add('is-dragging');
+        document.body.style.cursor = axis === 'row' ? 'grabbing' : 'ew-resize';
+      }
+      moveEvent.preventDefault();
+      this.updateDropTarget(drag, moveEvent.clientX, moveEvent.clientY);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      this.state.drag = null;
+      this.state.dom?.wrapper.classList.remove('is-dragging');
+      document.body.style.cursor = '';
+      this.hideDropLine();
+      if (drag.active) {
+        const count = drag.axis === 'row' ? this.state.rows.length : this.columnCount();
+        let final = drag.insert > drag.from ? drag.insert - 1 : drag.insert;
+        final = Math.max(0, Math.min(count - 1, final));
+        if (final !== drag.from && this.view) this.moveLine(this.view, drag.axis, drag.from, final);
+      } else if (drag.wasSelected) {
+        this.clearSelection();
+      }
+    };
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+  }
+
+  updateDropTarget(drag: TableDragState, clientX: number, clientY: number) {
+    const dom = this.state.dom;
+    if (!dom) return;
+    const gridRect = dom.grid.getBoundingClientRect();
+    const tableRect = dom.table.getBoundingClientRect();
+    if (drag.axis === 'row') {
+      const rows = this.rowElements();
+      let insert = rows.length;
+      let edge = tableRect.bottom;
+      for (let index = 0; index < rows.length; index++) {
+        const rect = rows[index].getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) { insert = index; edge = rect.top; break; }
+      }
+      drag.insert = insert;
+      const y = edge - gridRect.top;
+      this.showDropLine(tableRect.left - gridRect.left, y - 1, tableRect.width, 2);
+    } else {
+      const cells = this.firstRowCells();
+      let insert = cells.length;
+      let edge = tableRect.right;
+      for (let index = 0; index < cells.length; index++) {
+        const rect = cells[index].getBoundingClientRect();
+        if (clientX < rect.left + rect.width / 2) { insert = index; edge = rect.left; break; }
+      }
+      drag.insert = insert;
+      const x = edge - gridRect.left;
+      this.showDropLine(x - 1, tableRect.top - gridRect.top, 2, tableRect.height);
+    }
+  }
+
+  moveLine(view: EditorView, axis: TableSelectionAxis, from: number, to: number) {
+    if (from === to) return;
+    if (axis === 'row') {
+      const [moved] = this.state.rows.splice(from, 1);
+      this.state.rows.splice(to, 0, moved);
+    } else {
+      for (const row of this.state.rows) {
+        const [moved] = row.splice(from, 1);
+        row.splice(to, 0, moved ?? '');
+      }
+      const [align] = this.state.aligns.splice(from, 1);
+      this.state.aligns.splice(to, 0, align ?? null);
+    }
+    this.state.selection = { axis, index: to };
+    this.rebuildTable(view);
+  }
+
+  deleteSelection(view: EditorView): boolean {
+    const selection = this.state.selection;
+    if (!selection) return false;
+    if (selection.axis === 'row') {
+      if (this.state.rows.length <= 1) {
+        this.state.rows[0] = this.state.rows[0].map(() => '');
+      } else {
+        this.state.rows.splice(selection.index, 1);
+      }
+      this.state.selection = { axis: 'row', index: Math.min(selection.index, this.state.rows.length - 1) };
+    } else {
+      const cols = this.columnCount();
+      if (cols <= 1) {
+        for (const row of this.state.rows) row[0] = '';
+      } else {
+        this.state.aligns.splice(selection.index, 1);
+        for (const row of this.state.rows) row.splice(selection.index, 1);
+      }
+      this.state.selection = { axis: 'column', index: Math.min(selection.index, Math.max(0, cols - 2)) };
+    }
+    this.rebuildTable(view);
+    return true;
+  }
+
+  rebuildTable(view: EditorView) {
+    const dom = this.state.dom;
+    if (!dom) return;
+    this.state.rebuilding = true;
+    try {
+      dom.head.replaceChildren(this.buildRow('th', 0));
+      dom.body.replaceChildren(...this.state.rows.slice(1).map((_, index) => this.buildRow('td', index + 1)));
+      this.renderHandles();
+      this.sync(view);
+      this.applySelection();
+      this.layoutHandles();
+      this.focusSelectedHandle();
+      this.scheduleLayout();
+    } finally {
+      this.state.rebuilding = false;
+    }
   }
 
   /**
@@ -1121,30 +1499,51 @@ class TableWidget extends WidgetType {
   }
 
   bind(wrapper: HTMLElement, view: EditorView) {
+    this.view = view;
+    const setHandleHover = (row: number, col: number) => {
+      for (const handle of Array.from(wrapper.querySelectorAll<HTMLElement>('.cm-md-table-handle'))) {
+        const on = (handle.dataset.handle === 'row' && Number(handle.dataset.index) === row)
+          || (handle.dataset.handle === 'column' && Number(handle.dataset.index) === col);
+        handle.classList.toggle('is-hover', on);
+      }
+    };
     wrapper.addEventListener('mousemove', event => {
-      if ((event.target as HTMLElement | null)?.closest?.('button')) return;
+      const target = event.target;
+      const cell = this.cellAt(target);
+      const handle = target instanceof Element ? target.closest<HTMLElement>('.cm-md-table-handle') : null;
+      if (cell) setHandleHover(Number(cell.dataset.row), Number(cell.dataset.col));
+      else if (handle) {
+        const axis = handle.dataset.handle;
+        const index = Number(handle.dataset.index);
+        setHandleHover(axis === 'row' ? index : -1, axis === 'column' ? index : -1);
+      } else setHandleHover(-1, -1);
       const table = this.state.table;
       if (!table) return;
       const rect = table.getBoundingClientRect();
       const dx = rect.right - event.clientX;
       const dy = rect.bottom - event.clientY;
-      const nearCol = dx <= 28 && dy >= -8;
-      const nearRow = dy <= 28 && dx >= -8;
+      const overControl = target instanceof Element && !!target.closest('.cm-md-table-handle,.cm-md-table-add-row,.cm-md-table-add-col');
+      const nearCol = !overControl && dx <= 28 && dy >= -8;
+      const nearRow = !overControl && dy <= 28 && dx >= -8;
       // 两个新增按钮的 hover 互斥：取离得最近的那条边，避免右下角同时亮起。
       wrapper.classList.toggle('cm-md-table-hover-col', nearCol && (!nearRow || dx <= dy));
       wrapper.classList.toggle('cm-md-table-hover-row', nearRow && (!nearCol || dy < dx));
     });
     wrapper.addEventListener('mouseleave', () => {
       wrapper.classList.remove('cm-md-table-hover-col', 'cm-md-table-hover-row');
+      setHandleHover(-1, -1);
     });
     wrapper.addEventListener('mousedown', event => {
       if (event.button !== 0) return;
       const cell = this.cellAt(event.target);
-      if (cell) this.enterEdit(cell);
+      if (!cell) return;
+      this.clearSelection();
+      this.enterEdit(cell);
     });
     wrapper.addEventListener('focusin', event => {
       const cell = this.cellAt(event.target);
       if (!cell) return;
+      this.clearSelection();
       if (cell.dataset.editing !== '1') {
         this.enterEdit(cell);
         this.placeCaret(cell, 'end');
@@ -1152,8 +1551,14 @@ class TableWidget extends WidgetType {
     });
     wrapper.addEventListener('focusout', event => {
       const cell = this.cellAt(event.target);
-      if (!cell || this.state.composing) return;
-      this.leaveEdit(cell);
+      if (cell) {
+        if (!this.state.composing) this.leaveEdit(cell);
+        return;
+      }
+      if (this.state.rebuilding) return;
+      const related = event.relatedTarget as Node | null;
+      if (related && wrapper.contains(related)) return;
+      this.clearSelection();
     });
     wrapper.addEventListener('compositionstart', () => { this.state.composing = true; });
     wrapper.addEventListener('compositionend', event => {
@@ -1167,8 +1572,25 @@ class TableWidget extends WidgetType {
       this.commitCell(cell, view);
     });
     wrapper.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229 || this.state.composing) return;
       const cell = this.cellAt(event.target);
-      if (!cell) return;
+      if (!cell) {
+        if (!this.state.selection) return;
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+          event.preventDefault();
+          event.stopPropagation();
+          this.deleteSelection(view);
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          this.clearSelection();
+          this.park(view, false);
+          view.focus();
+        }
+        return;
+      }
       // 单元格是 contenteditable，所有按键都归单元格自己处理（包括浏览器原生的全选/复制/粘贴），
       // 不能再冒泡给 CodeMirror 的键盘映射，否则 Ctrl+A 之类会把光标抢回文档。
       event.stopPropagation();
@@ -1274,18 +1696,21 @@ class TableWidget extends WidgetType {
       return;
     }
     const after = endLine + 1 <= doc.lines ? doc.line(endLine + 1) : null;
-    const cols = Math.max(1, this.state.aligns.length, ...this.state.rows.map(row => row.length));
+    const cols = this.columnCount();
     this.state.rows.push(Array.from({ length: cols }, () => ''));
     const rowIndex = this.state.rows.length - 1;
     this.state.tbody?.appendChild(this.buildRow('td', rowIndex));
+    this.renderHandles();
     let to = tableTo;
     if (after && after.text === '' && after.from === tableTo + 1) to = after.to;
     const text = serializeTable(this.state.rows, this.state.aligns);
     view.dispatch({ changes: { from: start.from, to, insert: text }, annotations: tableSync.of(true) });
     this.focusCell(view, rowIndex, Math.min(hint.col, cols - 1), 'end');
+    this.scheduleLayout();
   }
 
   toDOM(view: EditorView) {
+    this.view = view;
     const wrapper = document.createElement('div');
     wrapper.className = 'cm-md-table-widget-wrap';
     // 部件整体不可编辑，只有单元格自己是独立的编辑宿主：
@@ -1293,6 +1718,10 @@ class TableWidget extends WidgetType {
     wrapper.contentEditable = 'false';
     const grid = document.createElement('div');
     grid.className = 'cm-md-table-grid';
+    const colHandles = document.createElement('div');
+    colHandles.className = 'cm-md-table-col-handles';
+    const rowHandles = document.createElement('div');
+    rowHandles.className = 'cm-md-table-row-handles';
     const table = document.createElement('table');
     table.className = 'cm-md-table-widget';
     table.dataset.tableFrom = String(this.from);
@@ -1328,17 +1757,43 @@ class TableWidget extends WidgetType {
     });
     const corner = document.createElement('span');
     corner.className = 'cm-md-table-corner';
-    grid.append(table, addCol, addRow, corner);
+    const selectionBox = document.createElement('div');
+    selectionBox.className = 'cm-md-table-selection-box';
+    const dropLine = document.createElement('div');
+    dropLine.className = 'cm-md-table-drop-line';
+    grid.append(colHandles, rowHandles, table, addCol, addRow, corner, selectionBox, dropLine);
     wrapper.append(grid);
     this.state.table = table;
     this.state.tbody = body;
+    this.state.dom = { wrapper, grid, table, head, body, rowHandles, colHandles, dropLine, selectionBox };
+    this.state.resizeObserver?.disconnect();
+    const observer = new ResizeObserver(() => this.layoutHandles());
+    observer.observe(table);
+    this.state.resizeObserver = observer;
     this.bind(wrapper, view);
+    this.renderHandles();
+    queueMicrotask(() => {
+      if (!wrapper.isConnected) return;
+      this.layoutHandles();
+      if (this.state.selection) this.focusSelectedHandle();
+    });
     if (this.focusHint) {
       queueMicrotask(() => {
         if (view.dom.isConnected) this.applyFocusHint(view);
       });
     }
     return wrapper;
+  }
+
+  destroy(wrapper: HTMLElement) {
+    const state = this.state;
+    if (state.dom?.wrapper !== wrapper) return;
+    state.resizeObserver?.disconnect();
+    if (state.layoutFrame !== null) cancelAnimationFrame(state.layoutFrame);
+    state.resizeObserver = state.layoutFrame = null;
+    state.dom = state.table = state.tbody = null;
+    state.drag = null;
+    state.composing = false;
   }
 
   ignoreEvent() { return true; }
@@ -1418,6 +1873,7 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
   const touches: Touch[] = [];
   const atomicTouches: { from: number; to: number }[] = [];
   const lineClasses = new Map<number, Set<string>>();
+  const liveTables = new Set<number>();
   const handled: [number, number][] = [];
   const blockRanges: [number, number][] = [];
   let pending: TableWidget | null = null;
@@ -1444,7 +1900,7 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
     const markerFrom = line.from + match[1].length + match[2].length + match[3].length;
     let taskId: string | null = null;
     const tail = line.text.slice(match[0].length);
-    const identity = /\s+\^t=([\w-]+)\s*$/.exec(tail);
+    const identity = /(?:^|\s+)\^t=([\w-]+)\s*$/.exec(tail);
     if (identity) {
       taskId = identity[1];
       const idFrom = prefixEnd + identity.index;
@@ -1674,12 +2130,13 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
       } else {
         const rawLines = Array.from({ length: end - lineNo + 1 }, (_, index) => doc.line(lineNo + index).text);
         const { rows, aligns } = parseTableLines(rawLines);
+        liveTables.add(from);
         const widget = new TableWidget(from, tableStateFor(runtime, from, rows, aligns));
         if (options.focusCell && state.selection.main.empty) {
           const head = state.selection.main.head;
           const headLine = doc.lineAt(head);
           const width = Math.max(1, rows[0]?.length ?? 0);
-          if (headLine.number >= lineNo && headLine.number <= end) {
+          if (head >= from && head < to) {
             const lineIndex = headLine.number - lineNo;
             // rows[0] 是表头，源文本第 2 行是分隔行，正文行从源文本第 3 行开始对应 rows[1]。
             const rowIndex = lineIndex <= 1 ? 0 : lineIndex - 1;
@@ -1793,6 +2250,8 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
       }
   });
 
+  const tables = tableStatesByRuntime.get(runtime);
+  if (tables) for (const pos of tables.keys()) if (!liveTables.has(pos)) tables.delete(pos);
   for (const [lineNumber, set] of lineClasses) {
     const line = doc.line(lineNumber);
     touches.push({ from: line.from, to: line.from, decoration: Decoration.line({ class: [...set].join(' ') }) });
@@ -2202,7 +2661,12 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
     current.view = instance;
     const getView = () => runtime.current!.view!;
     const api: TextEditorApi = {
-      focus: () => getView().focus(),
+      focus: where => {
+        const view = getView();
+        if (where === 'start') view.dispatch({ selection: { anchor: 0 } });
+        else if (where === 'end') view.dispatch({ selection: { anchor: view.state.doc.length } });
+        view.focus();
+      },
       getText: () => getView().state.doc.toString(),
       setText: text => {
         const view = getView();
@@ -2213,15 +2677,20 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
       },
       insertSnippet: (snippet, caretOffset) => {
         const view = getView();
+        const doc = view.state.doc;
         const main = view.state.selection.main;
-        const line = view.state.doc.lineAt(main.from);
+        const line = doc.lineAt(main.from);
+        const offset = caretOffset ?? snippet.length;
+        // 表格必须和相邻表格/段落之间留一个空行，否则新表格会并进上一张表的源码里。
+        const tableSnippet = /^\s*\|/.test(snippet);
         if (line.text.trim() === '') {
-          const offset = caretOffset ?? snippet.length;
-          view.dispatch({ changes: { from: line.from, to: line.to, insert: snippet }, selection: { anchor: line.from + offset }, scrollIntoView: true, annotations: tableFocus.of(true) });
+          const previous = line.number > 1 ? doc.line(line.number - 1) : null;
+          const lead = tableSnippet && previous && previous.text.trim() !== '' ? '\n' : '';
+          view.dispatch({ changes: { from: line.from, to: line.to, insert: lead + snippet }, selection: { anchor: line.from + lead.length + offset }, scrollIntoView: true, annotations: tableFocus.of(true) });
         } else {
-          const insert = '\n' + snippet;
-          const offset = caretOffset ?? snippet.length;
-          view.dispatch({ changes: { from: line.to, to: line.to, insert }, selection: { anchor: line.to + 1 + offset }, scrollIntoView: true, annotations: tableFocus.of(true) });
+          const lead = tableSnippet ? '\n\n' : '\n';
+          const insert = lead + snippet;
+          view.dispatch({ changes: { from: line.to, to: line.to, insert }, selection: { anchor: line.to + lead.length + offset }, scrollIntoView: true, annotations: tableFocus.of(true) });
         }
         view.focus();
       },
@@ -2360,22 +2829,30 @@ async function insertImagesInto(view: EditorView, files: File[], position: numbe
 /** 保存后把新建事项的 `^t=` 身份补回文本行，保证后续按键与重载都锚定同一个事项。 */
 function anchorTaskLines(view: EditorView, tasks: { taskId: string; title: string }[], runtime: Runtime) {
   if (!tasks.length) return;
-  const byTitle = new Map(tasks.map(task => [task.title, task.taskId]));
-  const doc = view.state.doc;
+  const lines = scanPlanBlocks(view.state.doc).flatMap(block => block.inner);
+  const anchored = new Set(lines.map(line => /\^t=([\w-]+)\s*$/.exec(line.text)?.[1]));
+  const byTitle = new Map<string, string[]>();
+  // 逆序入栈，按文档顺序逐个消费同名草稿。已有锚点的改名事项不能再次分配。
+  for (let i = tasks.length - 1; i >= 0; i--) {
+    const { title, taskId } = tasks[i];
+    if (anchored.has(taskId)) continue;
+    const ids = byTitle.get(title) ?? [];
+    ids.push(taskId);
+    byTitle.set(title, ids);
+  }
   const changes: { from: number; to: number; insert: string }[] = [];
-  for (let n = 1; n <= doc.lines; n++) {
-    const line = doc.line(n);
-    const match = /^([ \t]*[-*+][ \t]+\[[ xX]\][ \t]?)(.*)$/.exec(line.text);
-    if (!match) continue;
-    if (/\s\^t=[\w-]+\s*$/.test(match[2])) continue;
-    const title = match[2].replace(/\s+$/, '');
-    const taskId = byTitle.get(title);
+  for (const line of lines) {
+    if (/\^t=[\w-]+\s*$/.test(line.text)) continue;
+    const title = line.text.trim().replace(/^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s*)?/, '').replaceAll('<br/>', '\n');
+    const taskId = byTitle.get(title)?.pop();
     if (!taskId) continue;
-    changes.push({ from: line.from + match[1].length + match[2].length, to: line.to, insert: ` ^t=${taskId}` });
+    changes.push({ from: line.to, to: line.to, insert: ` ^t=${taskId}` });
   }
   if (!changes.length) return;
   runtime.silent = true;
   try {
-    view.dispatch({ changes });
+    // CodeMirror 将 compose 续写合入上一次编辑，即使自动保存已超过分组时间。
+    // 使用 addToHistory=false 会在撤销整段粘贴时留下孤立的 ^t= 锚点。
+    view.dispatch({ changes, userEvent: 'input.type.compose' });
   } finally { runtime.silent = false; }
 }
