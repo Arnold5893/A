@@ -6,6 +6,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import type { MarkdownExtension, DelimiterType } from '@lezer/markdown';
 import { readImages } from './DocumentImage';
+import { registerSearchView } from './document-search';
 import { imageMarkdown, parseImageText } from '../../../../../../packages/editor/project.js';
 import { IMAGE_MAX_WIDTH, IMAGE_MIN_WIDTH } from '../../../../../../packages/contracts/images.js';
 import '../../editor-text.css';
@@ -44,6 +45,9 @@ export interface TextContextInfo {
   planTaskCount: number;
   lineText: string;
   hasSelection: boolean;
+  surface: 'document' | 'table-cell';
+  inCodeBlock: boolean;
+  inCalloutHeader: boolean;
 }
 
 export type TableAction = 'row-above' | 'row-below' | 'row-delete' | 'col-left' | 'col-right' | 'col-delete' | 'align-left' | 'align-center' | 'align-right' | 'delete-table';
@@ -64,7 +68,7 @@ export interface TextEditorApi {
   selectAll: () => void;
   getContext: () => TextContextInfo;
   anchorTasks: (tasks: { taskId: string; title: string }[]) => void;
-  setCursorAtPoint: (x: number, y: number) => void;
+  setCursorAtPoint: (x: number, y: number, target?: Node | null) => void;
   deleteCurrentLine: () => void;
   tableAction: (from: number, action: TableAction, row: number, col: number) => void;
   newTaskAfter: (taskId: string) => void;
@@ -81,6 +85,8 @@ interface Runtime {
   view: EditorView | null;
   extensions: Extension[];
   silent: boolean;
+  activeTable: TableWidget | null;
+  activeCell: HTMLElement | null;
 }
 
 const refreshEffect = StateEffect.define<null>();
@@ -241,6 +247,52 @@ function planBlockById(doc: EditorView['state']['doc'], groupId: string): PlanBl
   return scanPlanBlocks(doc).find(block => block.groupId === groupId) ?? null;
 }
 
+function selectionTouchesPlan(doc: EditorView['state']['doc'], from: number, to: number): boolean {
+  return scanPlanBlocks(doc).some(block => from <= block.closeTo && to >= block.openFrom);
+}
+
+function codeBlockRanges(doc: EditorView['state']['doc']): { from: number; to: number }[] {
+  const ranges: { from: number; to: number }[] = [];
+  let open: { char: string; length: number; from: number } | null = null;
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    if (!open) {
+      const match = /^\s*(`{3,}|~{3,})/.exec(line.text);
+      if (match) open = { char: match[1][0], length: match[1].length, from: line.from };
+      continue;
+    }
+    if (new RegExp('^\\s*' + (open.char === '`' ? '`' : '~') + '{' + open.length + ',}\\s*$').test(line.text)) {
+      ranges.push({ from: open.from, to: line.to });
+      open = null;
+    }
+  }
+  if (open) ranges.push({ from: open.from, to: doc.length });
+  return ranges;
+}
+
+function selectionTouchesCodeBlock(doc: EditorView['state']['doc'], from: number, to: number): boolean {
+  return codeBlockRanges(doc).some(range => from <= range.to && to >= range.from);
+}
+
+function inCodeBlockAt(doc: EditorView['state']['doc'], pos: number): boolean {
+  return codeBlockRanges(doc).some(range => pos >= range.from && pos <= range.to);
+}
+
+function inCalloutHeaderAt(doc: EditorView['state']['doc'], pos: number): boolean {
+  return /^([ \t]*>)[ \t]?\[![^\]]+\]/.test(doc.lineAt(pos).text);
+}
+
+function selectionTouchesCalloutHeader(doc: EditorView['state']['doc'], from: number, to: number): boolean {
+  const first = doc.lineAt(from).number;
+  const last = doc.lineAt(to).number;
+  for (let n = first; n <= last; n++) if (/^([ \t]*>)[ \t]?\[![^\]]+\]/.test(doc.line(n).text)) return true;
+  return false;
+}
+
+function selectionTouchesStructuredBlock(doc: EditorView['state']['doc'], from: number, to: number): boolean {
+  return selectionTouchesPlan(doc, from, to) || selectionTouchesCodeBlock(doc, from, to) || selectionTouchesCalloutHeader(doc, from, to);
+}
+
 function rewritePlanAttrs(view: EditorView, groupId: string, patch: Record<string, unknown>): PlanBlock | null {
   const block = planBlockById(view.state.doc, groupId);
   if (!block) return null;
@@ -263,20 +315,25 @@ function parkCursorAfterPlan(view: EditorView, groupId: string) {
   else view.dispatch({ selection: EditorSelection.cursor(Math.min(pos + 1, view.state.doc.length)) });
 }
 
-function addPlanTaskLine(view: EditorView, groupId: string, afterTaskId?: string) {
+function addPlanTaskLine(view: EditorView, groupId: string, afterTaskId?: string, options?: { focus?: boolean; title?: string }) {
   const block = planBlockById(view.state.doc, groupId);
   if (!block) return;
   const after = afterTaskId ? block.inner.find(line => new RegExp('\\s\\^t=' + afterTaskId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$').test(line.text)) : undefined;
+  const keepFocus = options?.focus === false;
+  const title = (options?.title ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const line = '- [ ] ' + title;
   if (after) {
-    view.dispatch({ changes: { from: after.to, insert: '\n- [ ] ' }, selection: EditorSelection.cursor(after.to + 7) });
+    const insert = '\n' + line;
+    view.dispatch(keepFocus ? { changes: { from: after.to, insert } } : { changes: { from: after.to, insert }, selection: EditorSelection.cursor(after.to + insert.length) });
   } else {
     const at = block.closeFrom;
-    view.dispatch({ changes: { from: at, insert: '- [ ] \n' }, selection: EditorSelection.cursor(at + 6) });
+    const insert = line + '\n';
+    view.dispatch(keepFocus ? { changes: { from: at, insert } } : { changes: { from: at, insert }, selection: EditorSelection.cursor(at + insert.length - 1) });
   }
-  view.focus();
+  if (!keepFocus) view.focus();
 }
 
-function removePlanTaskLine(view: EditorView, taskId: string) {
+function removePlanTaskLine(view: EditorView, taskId: string, options?: { focus?: boolean }) {
   const pattern = new RegExp('\\s\\^t=' + taskId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$');
   const target = scanPlanBlocks(view.state.doc).flatMap(item => item.inner).find(line => pattern.test(line.text));
   if (!target) return;
@@ -284,7 +341,7 @@ function removePlanTaskLine(view: EditorView, taskId: string) {
   const from = target.to < doc.length ? target.from : Math.max(0, target.from - 1);
   const to = target.to < doc.length ? target.to + 1 : target.to;
   view.dispatch({ changes: { from, to, insert: '' } });
-  view.focus();
+  if (options?.focus !== false) view.focus();
 }
 
 /** 删除整行并保持相邻行换行不丢失；删除后优先把光标落回上一条计划事项。 */
@@ -368,7 +425,7 @@ function deletePlanBlockIn(view: EditorView, groupId: string) {
 
 function convertSelectionToPlanIn(view: EditorView) {
   const { from, to } = view.state.selection.main;
-  if (planBlockAt(view.state.doc, from) || planBlockAt(view.state.doc, Math.max(from, to - 1))) return;
+  if (selectionTouchesStructuredBlock(view.state.doc, from, to) || planBlockAt(view.state.doc, from) || planBlockAt(view.state.doc, Math.max(from, to - 1))) return;
   const text = view.state.doc.sliceString(from, to);
   const titles = text.split('\n').map(line => line.trim()).filter(Boolean);
   if (!titles.length) return;
@@ -539,7 +596,6 @@ function rewriteCalloutIcon(view: EditorView, from: number, icon: string) {
   const start = line.from + match[1].length;
   const end = start + match[2].length + 3;
   view.dispatch({ changes: { from: start, to: end, insert: `[!${icon}]` } });
-  view.focus();
 }
 
 function buildCalloutIconArea(view: EditorView, icon: string, from: number) {
@@ -613,9 +669,10 @@ class CalloutIconWidget extends WidgetType {
 }
 
 class CalloutWidget extends WidgetType {
-  constructor(readonly icon: string, readonly body: string[], readonly from: number, readonly headEnd: number, readonly bodyCursor: number | null) { super(); }
+  constructor(readonly icon: string, readonly body: string[], readonly bodyCursors: number[], readonly from: number, readonly headEnd: number) { super(); }
   eq(other: CalloutWidget) {
-    return other.icon === this.icon && other.from === this.from && other.headEnd === this.headEnd && other.bodyCursor === this.bodyCursor
+    return other.icon === this.icon && other.from === this.from && other.headEnd === this.headEnd
+      && other.bodyCursors.length === this.bodyCursors.length && other.bodyCursors.every((pos, index) => pos === this.bodyCursors[index])
       && other.body.length === this.body.length && other.body.every((line, index) => line === this.body[index]);
   }
   toDOM(view: EditorView) {
@@ -628,25 +685,36 @@ class CalloutWidget extends WidgetType {
     (aside as HTMLElement & { __closeCallout?: () => void }).__closeCallout = close;
     const body = document.createElement('div');
     body.className = 'callout-body';
-    if (this.body.length) {
-      for (const line of this.body) {
-        const p = document.createElement('p');
-        if (line) p.innerHTML = renderInline(line);
-        else p.append(document.createElement('br'));
-        body.append(p);
-      }
-    } else body.append(document.createElement('p'));
-    const enter = () => {
+    const enter = (lineIndex = 0) => {
       close();
-      if (this.bodyCursor !== null) {
-        view.dispatch({ selection: EditorSelection.cursor(this.bodyCursor), scrollIntoView: true });
+      const cursor = this.bodyCursors[Math.min(Math.max(lineIndex, 0), Math.max(0, this.bodyCursors.length - 1))];
+      if (cursor !== undefined) {
+        view.dispatch({ selection: EditorSelection.cursor(cursor), scrollIntoView: true });
       } else {
         const insert = '\n> ';
         view.dispatch({ changes: { from: this.headEnd, insert }, selection: EditorSelection.cursor(this.headEnd + insert.length), scrollIntoView: true });
       }
       view.focus();
     };
+    if (this.body.length) {
+      this.body.forEach((line, index) => {
+        const p = document.createElement('p');
+        if (line) p.innerHTML = renderInline(line);
+        else p.append(document.createElement('br'));
+        p.addEventListener('mousedown', event => {
+          event.preventDefault();
+          event.stopPropagation();
+          enter(index);
+        });
+        body.append(p);
+      });
+    } else {
+      const p = document.createElement('p');
+      p.addEventListener('mousedown', event => { event.preventDefault(); event.stopPropagation(); enter(0); });
+      body.append(p);
+    }
     body.addEventListener('mousedown', event => {
+      if (event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
       enter();
@@ -690,8 +758,8 @@ class PlanTableWidget extends WidgetType {
         rewritePlanAttrs(view, groupId, patch);
         if (patch.presentation === 'todo') { parkCursorAfterPlan(view, groupId); view.focus(); }
       },
-      addTask: afterTaskId => addPlanTaskLine(view, groupId, afterTaskId),
-      removeTask: taskId => { callbacks.markTaskDeleted?.(taskId); removePlanTaskLine(view, taskId); },
+      addTask: (afterTaskId, title) => addPlanTaskLine(view, groupId, afterTaskId, { focus: false, title }),
+      removeTask: taskId => { callbacks.markTaskDeleted?.(taskId); removePlanTaskLine(view, taskId, { focus: false }); },
       convertToChecklist: () => convertPlanToChecklistIn(view, groupId, this.runtime),
       deleteGroup: () => deletePlanBlockIn(view, groupId),
       setDefaultGroup: () => callbacks.setDefaultGroup?.(groupId),
@@ -771,13 +839,20 @@ class ImageWidget extends WidgetType {
       frame.style.width = `${drag.next}px`;
       image.style.width = '100%';
     });
+    const focusFrame = () => requestAnimationFrame(() => {
+      if (!view.dom.isConnected) return;
+      const next = view.dom.querySelector<HTMLElement>(`.cm-md-image-frame[data-image-from="${this.from}"]`);
+      if (!next) return;
+      next.classList.add('selected');
+      next.focus({ preventScroll: true });
+    });
     handle.addEventListener('pointerup', event => {
       if (!drag || event.pointerId !== drag.id) return;
-      const width = clamp(drag.next); cancel(); commit(width); view.focus();
+      const width = clamp(drag.next); cancel(); commit(width); focusFrame();
     });
     handle.addEventListener('pointercancel', cancel);
     handle.addEventListener('lostpointercapture', () => { if (drag) cancel(); });
-    handle.addEventListener('dblclick', event => { event.preventDefault(); commit(null); view.focus(); });
+    handle.addEventListener('dblclick', event => { event.preventDefault(); commit(null); focusFrame(); });
     handle.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); cancel(); return; }
       const direction = ['ArrowRight', 'ArrowUp'].includes(event.key) ? 1 : ['ArrowLeft', 'ArrowDown'].includes(event.key) ? -1 : 0;
@@ -929,6 +1004,72 @@ function tableColumnAt(lineText: string, offset: number): number {
   return Math.max(0, leading ? pipes - 1 : pipes);
 }
 
+function cellSelectionOffsets(cell: HTMLElement): { from: number; to: number } | null {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!cell.contains(range.startContainer) || !cell.contains(range.endContainer)) return null;
+  const probe = document.createRange();
+  probe.selectNodeContents(cell);
+  try {
+    probe.setEnd(range.startContainer, range.startOffset);
+    const from = probe.toString().length;
+    probe.setEnd(range.endContainer, range.endOffset);
+    const to = probe.toString().length;
+    return { from: Math.min(from, to), to: Math.max(from, to) };
+  } catch {
+    return null;
+  }
+}
+
+function restoreTableCellFocus(view: EditorView, from: number, row: number, col: number): void {
+  const focus = () => {
+    if (!view.dom.isConnected) return false;
+    const table = view.dom.querySelector<HTMLElement>(`.cm-md-table-widget[data-table-from="${from}"]`);
+    const cell = table?.querySelector<HTMLElement>(`.cm-md-table-cell[data-row="${row}"][data-col="${col}"]`);
+    if (!cell) return false;
+    cell.focus({ preventScroll: true });
+    return true;
+  };
+  queueMicrotask(() => { if (!focus()) requestAnimationFrame(focus); });
+}
+
+function placeCellSelection(cell: HTMLElement, from: number, to: number): void {
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  const first = cell.firstChild;
+  if (!first) {
+    range.selectNodeContents(cell);
+  } else if (first.nodeType === Node.TEXT_NODE && cell.childNodes.length === 1) {
+    const text = first as Text;
+    range.setStart(text, Math.min(from, text.length));
+    range.setEnd(text, Math.min(to, text.length));
+  } else {
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    let consumed = 0;
+    let startNode: Text | null = null;
+    let startOffset = 0;
+    let endNode: Text | null = null;
+    let endOffset = 0;
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      const length = node.data.length;
+      if (!startNode && from <= consumed + length) { startNode = node; startOffset = from - consumed; }
+      if (!endNode && to <= consumed + length) { endNode = node; endOffset = to - consumed; break; }
+      consumed += length;
+    }
+    if (startNode && endNode) {
+      range.setStart(startNode, Math.max(0, Math.min(startOffset, startNode.data.length)));
+      range.setEnd(endNode, Math.max(0, Math.min(endOffset, endNode.data.length)));
+    } else {
+      range.selectNodeContents(cell);
+      range.collapse(false);
+    }
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 type TableSelectionAxis = 'row' | 'column';
 
 interface TableSelection {
@@ -970,6 +1111,7 @@ interface TableState {
   rebuilding: boolean;
   layoutFrame: number | null;
   resizeObserver: ResizeObserver | null;
+  historyCell: string | null;
 }
 
 const tableStatesByRuntime = new WeakMap<Runtime, Map<number, TableState>>();
@@ -999,7 +1141,8 @@ function tableStateFor(runtime: Runtime, from: number, rows: string[][], aligns:
     dom: null,
     rebuilding: false,
     layoutFrame: null,
-    resizeObserver: null
+    resizeObserver: null,
+    historyCell: null
   };
   map.set(from, state);
   return state;
@@ -1009,8 +1152,75 @@ class TableWidget extends WidgetType {
   focusHint: TableFocusHint | null = null;
   private view: EditorView | null = null;
 
-  constructor(readonly from: number, readonly state: TableState) {
+  constructor(readonly from: number, readonly state: TableState, readonly runtime: Runtime) {
     super();
+  }
+
+  activateCell(cell: HTMLElement) {
+    if (this.runtime.activeTable && this.runtime.activeTable !== this) this.runtime.activeTable.clearActiveCell();
+    this.runtime.activeTable = this;
+    this.runtime.activeCell = cell;
+  }
+
+  clearActiveCell(cell?: HTMLElement) {
+    if (this.runtime.activeTable !== this) return;
+    if (cell && this.runtime.activeCell !== cell) return;
+    this.runtime.activeTable = null;
+    this.runtime.activeCell = null;
+  }
+
+  isActiveCell(cell: HTMLElement) {
+    return this.runtime.activeTable === this && this.runtime.activeCell === cell && cell.isConnected && !!this.state.table?.contains(cell);
+  }
+
+  isolateCellHistory(view: EditorView, cell: HTMLElement | null) {
+    const key = cell ? `${cell.dataset.row}:${cell.dataset.col}` : null;
+    if (this.state.historyCell === key) return;
+    this.state.historyCell = key;
+    // Focus events can fire while CodeMirror is replacing widgets; defer the boundary dispatch.
+    queueMicrotask(() => {
+      if (view.dom.isConnected) view.dispatch({ annotations: isolateHistory.of('full') });
+    });
+  }
+
+  cellHasSelection(cell: HTMLElement) {
+    const offsets = cellSelectionOffsets(cell);
+    return !!offsets && offsets.from !== offsets.to;
+  }
+
+  selectCellContents(cell: HTMLElement) {
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  wrapCellSelection(cell: HTMLElement, before: string, after: string, view: EditorView) {
+    if (cell.dataset.editing !== '1') return;
+    const offsets = cellSelectionOffsets(cell);
+    if (!offsets) return;
+    const full = cell.textContent ?? '';
+    const { from, to } = offsets;
+    const pre = full.slice(Math.max(0, from - before.length), from);
+    const post = full.slice(to, Math.min(full.length, to + after.length));
+    let next: string;
+    let start: number;
+    let end: number;
+    if (pre === before && post === after) {
+      next = full.slice(0, from - before.length) + full.slice(from, to) + full.slice(to + after.length);
+      start = from - before.length;
+      end = to - before.length;
+    } else {
+      next = full.slice(0, from) + before + full.slice(from, to) + after + full.slice(to);
+      start = from + before.length;
+      end = to + before.length;
+    }
+    cell.textContent = next;
+    this.commitCell(cell, view);
+    if (document.activeElement !== cell) cell.focus({ preventScroll: true });
+    placeCellSelection(cell, start, end);
   }
 
   eq(other: TableWidget) {
@@ -1093,6 +1303,7 @@ class TableWidget extends WidgetType {
   }
 
   sync(view: EditorView) {
+    if (this.state.table) this.state.table.dataset.tableRows = JSON.stringify(this.state.rows);
     const doc = view.state.doc;
     if (this.from > doc.length) return;
     const start = doc.lineAt(this.from);
@@ -1188,9 +1399,6 @@ class TableWidget extends WidgetType {
     button.dataset.index = String(index);
     if (axis === 'row') { button.dataset.row = String(index); button.dataset.col = '0'; }
     else { button.dataset.col = String(index); button.dataset.row = '0'; }
-    button.title = axis === 'row'
-      ? '点击选中整行，拖动调整顺序；选中后按 Delete 或 Backspace 删除'
-      : '点击选中整列，拖动调整顺序；选中后按 Delete 或 Backspace 删除';
     button.setAttribute('aria-label', axis === 'row' ? `第 ${index + 1} 行` : `第 ${index + 1} 列`);
     button.setAttribute('aria-pressed', 'false');
     button.innerHTML = '<span class="cm-md-table-grip" aria-hidden="true"></span>';
@@ -1538,11 +1746,28 @@ class TableWidget extends WidgetType {
       const cell = this.cellAt(event.target);
       if (!cell) return;
       this.clearSelection();
+      this.activateCell(cell);
+      this.isolateCellHistory(view, cell);
       this.enterEdit(cell);
+    });
+    wrapper.addEventListener('contextmenu', event => {
+      const cell = this.cellAt(event.target);
+      if (!cell) {
+        this.clearActiveCell();
+        return;
+      }
+      this.activateCell(cell);
+      if (cell.dataset.editing !== '1') {
+        this.enterEdit(cell);
+        this.placeCaret(cell, 'end');
+      }
+      if (document.activeElement !== cell) cell.focus({ preventScroll: true });
     });
     wrapper.addEventListener('focusin', event => {
       const cell = this.cellAt(event.target);
       if (!cell) return;
+      this.activateCell(cell);
+      this.isolateCellHistory(view, cell);
       this.clearSelection();
       if (cell.dataset.editing !== '1') {
         this.enterEdit(cell);
@@ -1553,6 +1778,8 @@ class TableWidget extends WidgetType {
       const cell = this.cellAt(event.target);
       if (cell) {
         if (!this.state.composing) this.leaveEdit(cell);
+        this.clearActiveCell(cell);
+        this.isolateCellHistory(view, null);
         return;
       }
       if (this.state.rebuilding) return;
@@ -1564,7 +1791,9 @@ class TableWidget extends WidgetType {
     wrapper.addEventListener('compositionend', event => {
       this.state.composing = false;
       const cell = this.cellAt(event.target);
-      if (cell) this.commitCell(cell, view);
+      if (!cell) return;
+      this.commitCell(cell, view);
+      if (document.activeElement !== cell) this.leaveEdit(cell);
     });
     wrapper.addEventListener('input', event => {
       const cell = this.cellAt(event.target);
@@ -1596,6 +1825,12 @@ class TableWidget extends WidgetType {
       event.stopPropagation();
       const { row, col } = this.cellPos(cell);
       const mod = event.ctrlKey || event.metaKey;
+      if (mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === 'b' || event.key.toLowerCase() === 'i')) {
+        event.preventDefault();
+        const marker = event.key.toLowerCase() === 'b' ? '**' : '*';
+        this.wrapCellSelection(cell, marker, marker, view);
+        return;
+      }
       if (mod && event.key.toLowerCase() === 'a') {
         // Chromium 的「全选」会跑到外层 contenteditable（.cm-content）并把焦点抢走，这里只在单元格内全选。
         event.preventDefault();
@@ -1612,7 +1847,9 @@ class TableWidget extends WidgetType {
         event.preventDefault();
         event.stopPropagation();
         this.commitCell(cell, view);
+        const from = this.from;
         if (event.key.toLowerCase() === 'y' || event.shiftKey) redo(view); else undo(view);
+        restoreTableCellFocus(view, from, row, col);
         return;
       }
       if (event.key === 'Tab') {
@@ -1632,7 +1869,11 @@ class TableWidget extends WidgetType {
         this.commitCell(cell, view);
         if (event.shiftKey) { this.insertBreak(cell, view); return; }
         if (row + 1 < this.state.rows.length) this.focusCell(view, row + 1, col, 'end');
-        else {
+        else if (col + 1 >= this.columnCount()) {
+          cell.blur();
+          this.park(view, true);
+          view.focus();
+        } else {
           const newRow = this.appendRow(view);
           this.focusCell(view, newRow, col, 'end');
         }
@@ -1690,7 +1931,7 @@ class TableWidget extends WidgetType {
     const tableTo = doc.line(endLine).to;
     // 表格始终是部件显示，光标不能留在表格源码范围内，否则后续按键会落进源码行。
     const head = view.state.selection.main.head;
-    if (head >= start.from && head < tableTo) this.park(view, false);
+    if (head >= start.from && head <= tableTo) this.park(view, false);
     if (!hint.autoRow) {
       this.focusCell(view, hint.row, hint.col, 'end');
       return;
@@ -1725,6 +1966,7 @@ class TableWidget extends WidgetType {
     const table = document.createElement('table');
     table.className = 'cm-md-table-widget';
     table.dataset.tableFrom = String(this.from);
+    table.dataset.tableRows = JSON.stringify(this.state.rows);
     const head = document.createElement('thead');
     const body = document.createElement('tbody');
     head.append(this.buildRow('th', 0));
@@ -1734,7 +1976,6 @@ class TableWidget extends WidgetType {
     addRow.type = 'button';
     addRow.className = 'cm-md-table-add-row';
     addRow.setAttribute('aria-label', '在下方新增行');
-    addRow.title = '在下方新增行';
     addRow.textContent = '+';
     addRow.addEventListener('mousedown', event => event.preventDefault());
     addRow.addEventListener('click', event => {
@@ -1747,7 +1988,6 @@ class TableWidget extends WidgetType {
     addCol.type = 'button';
     addCol.className = 'cm-md-table-add-col';
     addCol.setAttribute('aria-label', '在右侧新增列');
-    addCol.title = '在右侧新增列';
     addCol.textContent = '+';
     addCol.addEventListener('mousedown', event => event.preventDefault());
     addCol.addEventListener('click', event => {
@@ -1786,6 +2026,32 @@ class TableWidget extends WidgetType {
   }
 
   destroy(wrapper: HTMLElement) {
+    const activeCell = this.runtime.activeCell;
+    if (activeCell && wrapper.contains(activeCell)) {
+      const offsets = cellSelectionOffsets(activeCell);
+      const pending = {
+        rowsKey: JSON.stringify(this.state.rows),
+        from: this.from,
+        row: Number(activeCell.dataset.row ?? 0),
+        col: Number(activeCell.dataset.col ?? 0),
+        start: offsets?.from ?? 0,
+        end: offsets?.to ?? 0
+      };
+      const view = this.runtime.view;
+      this.runtime.activeTable = null;
+      this.runtime.activeCell = null;
+      // 保存补锚点等外部改动可能挪动表格位置并重建部件；更新结束后把焦点还给原单元格。
+      queueMicrotask(() => {
+        if (!view?.dom.isConnected) return;
+        const tables = Array.from(view.dom.querySelectorAll<HTMLElement>('.cm-md-table-widget'))
+          .filter(table => table.dataset.tableRows === pending.rowsKey)
+          .sort((a, b) => Math.abs(Number(a.dataset.tableFrom) - pending.from) - Math.abs(Number(b.dataset.tableFrom) - pending.from));
+        const cell = tables[0]?.querySelector<HTMLElement>(`.cm-md-table-cell[data-row="${pending.row}"][data-col="${pending.col}"]`);
+        if (!cell) return;
+        cell.focus({ preventScroll: true });
+        placeCellSelection(cell, pending.start, pending.end);
+      });
+    }
     const state = this.state;
     if (state.dom?.wrapper !== wrapper) return;
     state.resizeObserver?.disconnect();
@@ -1864,6 +2130,12 @@ function tableBlockAt(state: EditorState, lineNo: number): { start: number; end:
   let end = start;
   while (end + 1 <= doc.lines && /^\s*\|/.test(doc.line(end + 1).text)) end++;
   return { start, end };
+}
+
+function validTableBlockAt(state: EditorState, lineNo: number): { start: number; end: number } | null {
+  const block = tableBlockAt(state, lineNo);
+  if (!block || block.start + 1 > block.end) return null;
+  return isSeparatorRow(state.doc.line(block.start + 1).text) ? block : null;
 }
 
 function buildDecorations(state: EditorState, runtime: Runtime, options: TableBuildOptions = {}): { decorations: DecorationSet; atomic: DecorationSet; pending: TableWidget | null } {
@@ -2075,15 +2347,15 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
       for (let n = lineNo; n <= end; n++) if (lineActive(n)) { blockActive = true; break; }
       if (!blockActive) {
         const bodyLines: string[] = [];
-        let bodyCursor: number | null = null;
+        const bodyCursors: number[] = [];
         for (let n = lineNo + 1; n <= end; n++) {
           const bodyLine = doc.line(n);
           const quote = /^([ \t]*>)[ \t]?/.exec(bodyLine.text);
           const prefixLength = quote?.[0].length ?? 0;
-          if (bodyCursor === null) bodyCursor = bodyLine.from + prefixLength;
+          bodyCursors.push(bodyLine.from + prefixLength);
           bodyLines.push(bodyLine.text.slice(prefixLength));
         }
-        const widget = new CalloutWidget(callout[2] || '💡', bodyLines, line.from, line.to, bodyCursor);
+        const widget = new CalloutWidget(callout[2] || '💡', bodyLines, bodyCursors, line.from, line.to);
         addReplace(line.from, doc.line(end).to, Decoration.replace({ widget, block: true }));
         handled.push([line.from, doc.line(end).to]);
         blockRanges.push([line.from, doc.line(end).to]);
@@ -2131,12 +2403,12 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
         const rawLines = Array.from({ length: end - lineNo + 1 }, (_, index) => doc.line(lineNo + index).text);
         const { rows, aligns } = parseTableLines(rawLines);
         liveTables.add(from);
-        const widget = new TableWidget(from, tableStateFor(runtime, from, rows, aligns));
+        const widget = new TableWidget(from, tableStateFor(runtime, from, rows, aligns), runtime);
         if (options.focusCell && state.selection.main.empty) {
           const head = state.selection.main.head;
           const headLine = doc.lineAt(head);
           const width = Math.max(1, rows[0]?.length ?? 0);
-          if (head >= from && head < to) {
+          if (head >= from && head <= to) {
             const lineIndex = headLine.number - lineNo;
             // rows[0] 是表头，源文本第 2 行是分隔行，正文行从源文本第 3 行开始对应 rows[1]。
             const rowIndex = lineIndex <= 1 ? 0 : lineIndex - 1;
@@ -2270,17 +2542,18 @@ interface PreviewValue {
   decorations: DecorationSet;
   atomic: DecorationSet;
   pending: TableWidget | null;
+  draftFrom: number | null;
 }
 
 const scheduledFocus = new WeakSet<PreviewValue>();
 
 function livePreview(runtime: Runtime) {
   const field = StateField.define<PreviewValue>({
-    create: state => buildDecorations(state, runtime),
+    create: state => ({ ...buildDecorations(state, runtime), draftFrom: null }),
     update(value, transaction) {
       const forced = transaction.effects.some(effect => effect.is(refreshEffect));
       if (!transaction.docChanged && !transaction.selection && !forced) return value;
-      if (transaction.annotation(tablePark) === true) return buildDecorations(transaction.state, runtime);
+      if (transaction.annotation(tablePark) === true) return { ...buildDecorations(transaction.state, runtime), draftFrom: null };
       const synced = transaction.annotation(tableSync) === true;
       const inserted = transaction.annotation(tableFocus) === true;
       const oldDoc = transaction.startState.doc;
@@ -2296,23 +2569,37 @@ function livePreview(runtime: Runtime) {
         && transaction.state.doc.lineAt(oldLine.to + 1).text === ''
         && transaction.state.doc.lineAt(oldLine.to + 1).from === oldLine.to + 1
         && transaction.state.selection.main.head === oldLine.to + 1;
-      const userEdit = transaction.docChanged && !synced
-        && (transaction.isUserEvent('input') || transaction.isUserEvent('paste') || transaction.isUserEvent('delete') || inserted);
       const next = transaction.state;
-      let sourceFrom: number | undefined;
-      if (userEdit && !autoRow && !inserted) {
-        // 还在从头敲表格源码时保持源码，避免刚敲完分隔行就被切成表格打断输入。
-        // 右键插入表格（inserted）例外：直接把插入好的空表切成部件并把焦点放进去。
-        const block = tableBlockAt(next, next.doc.lineAt(next.selection.main.head).number);
-        if (block) sourceFrom = next.doc.line(block.start).from;
+      let draftFrom = value.draftFrom === null ? null : transaction.changes.mapPos(value.draftFrom, -1);
+      if (draftFrom !== null) {
+        const line = draftFrom <= next.doc.length ? next.doc.lineAt(draftFrom) : null;
+        const block = line && line.from === draftFrom ? validTableBlockAt(next, line.number) : null;
+        const cursorLine = next.doc.lineAt(next.selection.main.head).number;
+        const inside = !!block && next.selection.main.empty && cursorLine >= block.start && cursorLine <= block.end;
+        if (!inside || autoRow || inserted || synced) draftFrom = null;
       }
-      // 表格始终是部件：用键盘/点击把光标移进表格时，把焦点交给对应单元格。
+      if (draftFrom === null && !autoRow && !inserted && !synced && transaction.docChanged
+        && transaction.isUserEvent('input') && next.selection.main.empty) {
+        const cursorLine = next.doc.lineAt(next.selection.main.head).number;
+        const block = validTableBlockAt(next, cursorLine);
+        if (block && cursorLine === block.start + 1) {
+          const oldBlock = validTableBlockAt(transaction.startState, oldLine.number);
+          if (!oldBlock) draftFrom = next.doc.line(block.start).from;
+        }
+      }
+      const sourceFrom = draftFrom === null ? undefined : next.doc.lineAt(draftFrom).from;
+      // ????????????????????????????????????????
+      const cursorLine = next.doc.lineAt(next.selection.main.head).number;
+      const cursorInTable = !!tableBlockAt(next, cursorLine);
       const movedInside = !transaction.docChanged && !!transaction.selection && next.selection.main.empty;
-      return buildDecorations(next, runtime, {
-        focusCell: inserted || autoRow || movedInside,
-        autoRow,
-        sourceFrom
-      });
+      return {
+        ...buildDecorations(next, runtime, {
+          focusCell: inserted || autoRow || movedInside || (!synced && cursorInTable && next.selection.main.empty),
+          autoRow,
+          sourceFrom
+        }),
+        draftFrom
+      };
     },
     provide: current => [
       EditorView.decorations.from(current, value => value.decorations),
@@ -2408,6 +2695,7 @@ function continueList(view: EditorView): boolean {
 function wrapSelectionIn(view: EditorView, before: string, after: string) {
   const { from, to } = view.state.selection.main;
   const doc = view.state.doc;
+  if (selectionTouchesStructuredBlock(doc, from, to)) return;
   const selected = doc.sliceString(from, to);
   const pre = doc.sliceString(Math.max(0, from - before.length), from);
   const post = doc.sliceString(to, Math.min(doc.length, to + after.length));
@@ -2433,6 +2721,7 @@ function wrapSelectionIn(view: EditorView, before: string, after: string) {
 function toggleLinePrefixIn(view: EditorView, prefix: string) {
   const { state } = view;
   const main = state.selection.main;
+  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return;
   const first = state.doc.lineAt(main.from).number;
   const last = state.doc.lineAt(main.to).number;
   const changes: { from: number; to: number; insert: string }[] = [];
@@ -2462,6 +2751,7 @@ function toggleLinePrefixIn(view: EditorView, prefix: string) {
 function clearLineFormatIn(view: EditorView) {
   const { state } = view;
   const main = state.selection.main;
+  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return;
   const first = state.doc.lineAt(main.from).number;
   const last = state.doc.lineAt(main.to).number;
   const changes: { from: number; to: number; insert: string }[] = [];
@@ -2477,6 +2767,7 @@ function clearLineFormatIn(view: EditorView) {
 function toggleCodeBlockIn(view: EditorView) {
   const { state } = view;
   const main = state.selection.main;
+  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return;
   const first = state.doc.lineAt(main.from);
   const last = state.doc.lineAt(main.to);
   if (/^```/.test(first.text) && last.number > first.number && /^```\s*$/.test(last.text)) {
@@ -2591,7 +2882,7 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
   save.current = onSave;
   ready.current = onReady;
   callbackRef.current = callbacks ?? {};
-  if (!runtime.current) runtime.current = { getCallbacks: () => callbackRef.current, view: null, extensions: [], silent: false };
+  if (!runtime.current) runtime.current = { getCallbacks: () => callbackRef.current, view: null, extensions: [], silent: false, activeTable: null, activeCell: null };
 
   useEffect(() => {
     const current = runtime.current!;
@@ -2659,7 +2950,13 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
     const docText = initialText.current;
     const instance = new EditorView({ state: EditorState.create({ doc: docText, extensions, selection: EditorSelection.cursor(docText.length) }), parent: host.current });
     current.view = instance;
+    const unregisterSearch = registerSearchView(instance);
     const getView = () => runtime.current!.view!;
+    const getActiveCell = () => {
+      const table = current.activeTable;
+      const cell = current.activeCell;
+      return table && cell && table.isActiveCell(cell) ? { table, cell } : null;
+    };
     const api: TextEditorApi = {
       focus: where => {
         const view = getView();
@@ -2676,9 +2973,11 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         } finally { current.silent = false; }
       },
       insertSnippet: (snippet, caretOffset) => {
+        if (getActiveCell()) return;
         const view = getView();
         const doc = view.state.doc;
         const main = view.state.selection.main;
+        if (selectionTouchesStructuredBlock(doc, main.from, main.to)) return;
         const line = doc.lineAt(main.from);
         const offset = caretOffset ?? snippet.length;
         // 表格必须和相邻表格/段落之间留一个空行，否则新表格会并进上一张表的源码里。
@@ -2698,16 +2997,65 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         const view = getView();
         await insertImagesInto(view, files, position ?? view.state.selection.main.from, current);
       },
-      wrapSelection: (before, after) => wrapSelectionIn(getView(), before, after),
-      toggleLinePrefix: prefix => toggleLinePrefixIn(getView(), prefix),
-      clearLineFormat: () => clearLineFormatIn(getView()),
-      toggleCodeBlock: () => toggleCodeBlockIn(getView()),
-      toggleQuote: () => toggleLinePrefixIn(getView(), '> '),
-      undo: () => { undo(getView()); },
-      redo: () => { redo(getView()); },
-      selectAll: () => { const view = getView(); view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }); view.focus(); },
+      wrapSelection: (before, after) => {
+        const view = getView();
+        const active = getActiveCell();
+        if (active) active.table.wrapCellSelection(active.cell, before, after, view);
+        else wrapSelectionIn(view, before, after);
+      },
+      toggleLinePrefix: prefix => { if (!getActiveCell()) toggleLinePrefixIn(getView(), prefix); },
+      clearLineFormat: () => { if (!getActiveCell()) clearLineFormatIn(getView()); },
+      toggleCodeBlock: () => { if (!getActiveCell()) toggleCodeBlockIn(getView()); },
+      toggleQuote: () => { if (!getActiveCell()) toggleLinePrefixIn(getView(), '> '); },
+      undo: () => {
+        const view = getView();
+        const active = getActiveCell();
+        if (active) {
+          active.table.commitCell(active.cell, view);
+          const { row, col } = active.table.cellPos(active.cell);
+          undo(view);
+          restoreTableCellFocus(view, active.table.from, row, col);
+        } else undo(view);
+      },
+      redo: () => {
+        const view = getView();
+        const active = getActiveCell();
+        if (active) {
+          active.table.commitCell(active.cell, view);
+          const { row, col } = active.table.cellPos(active.cell);
+          redo(view);
+          restoreTableCellFocus(view, active.table.from, row, col);
+        } else redo(view);
+      },
+      selectAll: () => {
+        const view = getView();
+        const active = getActiveCell();
+        if (active) {
+          active.table.selectCellContents(active.cell);
+          active.cell.focus({ preventScroll: true });
+          return;
+        }
+        view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+        view.focus();
+      },
       getContext: () => {
         const view = getView();
+        const active = getActiveCell();
+        if (active) {
+          return {
+            taskId: null,
+            inPlan: false,
+            groupId: null,
+            isHabit: false,
+            planPresentation: 'todo',
+            planTaskCount: 0,
+            lineText: active.cell.textContent ?? '',
+            hasSelection: active.table.cellHasSelection(active.cell),
+            surface: 'table-cell',
+            inCodeBlock: false,
+            inCalloutHeader: false
+          };
+        }
         const main = view.state.selection.main;
         const line = view.state.doc.lineAt(main.from);
         const taskMatch = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]?/.exec(line.text);
@@ -2725,7 +3073,10 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
           planPresentation: plan?.presentation === 'table' ? 'table' : 'todo',
           planTaskCount: plan ? plan.inner.filter(item => /\s\^t=[\w-]+\s*$/.test(item.text)).length : 0,
           lineText: line.text,
-          hasSelection: !main.empty
+          hasSelection: !main.empty,
+          surface: 'document',
+          inCodeBlock: inCodeBlockAt(view.state.doc, main.from),
+          inCalloutHeader: inCalloutHeaderAt(view.state.doc, main.from)
         };
       },
       tableAction: (from, action, row, col) => applyTableAction(getView(), from, action, row, col),
@@ -2743,16 +3094,20 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
       convertPlanToChecklist: groupId => convertPlanToChecklistIn(getView(), groupId, current),
       deletePlanGroup: groupId => deletePlanBlockIn(getView(), groupId),
       addPlanTask: groupId => addPlanTaskLine(getView(), groupId),
-      convertSelectionToPlan: () => convertSelectionToPlanIn(getView()),
+      convertSelectionToPlan: () => { if (!getActiveCell()) convertSelectionToPlanIn(getView()); },
       replaceTaskIdentity: taskId => replaceTaskIdentityIn(getView(), taskId),
-      setCursorAtPoint: (x, y) => {
+      setCursorAtPoint: (x, y, target) => {
         const view = getView();
-        const pos = view.posAtCoords({ x, y });
+        let pos = view.posAtCoords({ x, y });
+        if (pos === null && target instanceof Node) {
+          try { pos = view.posAtDOM(target, 0); } catch { pos = null; }
+        }
         if (pos === null) return;
         const main = view.state.selection.main;
         if (pos < main.from || pos > main.to) view.dispatch({ selection: { anchor: pos } });
       },
       deleteCurrentLine: () => {
+        if (getActiveCell()) return;
         const view = getView();
         const main = view.state.selection.main;
         const line = view.state.doc.lineAt(main.from);
@@ -2767,7 +3122,7 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
     };
     ready.current?.(api);
     instance.focus();
-    return () => { ready.current?.(null); instance.destroy(); current.view = null; };
+    return () => { unregisterSearch(); ready.current?.(null); instance.destroy(); current.view = null; };
   }, [documentId]);
 
   useEffect(() => {
@@ -2807,8 +3162,16 @@ function applyTableAction(view: EditorView, from: number, action: TableAction, r
     case 'delete-table': text = ''; break;
   }
   if (text === null) text = serializeTable(rows, aligns);
+  if (action === 'delete-table') {
+    view.dispatch({ changes: { from: start.from, to, insert: '' }, selection: { anchor: start.from }, annotations: tableSync.of(true) });
+    view.focus();
+    return;
+  }
+  const nextCols = Math.max(1, aligns.length, rows[0]?.length ?? 0);
+  const focusRow = Math.min(Math.max(action === 'row-below' ? r + 1 : r, 0), rows.length - 1);
+  const focusCol = Math.min(Math.max(action === 'col-right' ? c + 1 : c, 0), nextCols - 1);
   view.dispatch({ changes: { from: start.from, to, insert: text }, annotations: tableSync.of(true) });
-  view.focus();
+  restoreTableCellFocus(view, start.from, focusRow, focusCol);
 }
 
 async function insertImagesInto(view: EditorView, files: File[], position: number, runtime: Runtime) {

@@ -10,7 +10,7 @@ type Props = {
   onClose: () => void;
   api: TextEditorApi | null;
   isPlan: boolean;
-  table: { from: number; row: number; col: number } | null;
+  table: { from: number; row: number; col: number; cell?: boolean } | null;
   onTableAction: (action: TableAction) => void;
   onPickImage: () => void;
   onOpenTask: (taskId: string) => void;
@@ -24,7 +24,10 @@ type Props = {
 const uid = () => crypto.randomUUID();
 
 export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAction, onPickImage, onOpenTask, onError, onEditTaskProps, onSetDefaultGroup, onReferenceTask, onReplaceHabitTask }: Props) {
-  const info = api?.getContext() ?? { taskId: null, inPlan: false, groupId: null, isHabit: false, planPresentation: 'todo' as const, planTaskCount: 0, lineText: '', hasSelection: false };
+  const info = api?.getContext() ?? { taskId: null, inPlan: false, groupId: null, isHabit: false, planPresentation: 'todo' as const, planTaskCount: 0, lineText: '', hasSelection: false, surface: 'document' as const, inCodeBlock: false, inCalloutHeader: false };
+  const cellMenu = !!table && table.cell === true && info.surface === 'table-cell';
+  const onlyTable = !!table && !cellMenu;
+  const restricted = info.inPlan || info.inCodeBlock || info.inCalloutHeader;
   const act = (action: () => unknown) => { action(); onClose(); };
   const item = (label: string, icon: ReactNode, action: () => unknown, active = false, disabled = false, shortcut?: string) => (
     <button type="button" role="menuitem" aria-label={label} className={`menu-item ${active ? 'selected' : ''}`} aria-disabled={disabled || undefined} disabled={disabled} data-no-tooltip="" onClick={() => act(action)}>
@@ -51,7 +54,7 @@ export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAct
   return (
     <ContextCard point={point} onClose={onClose} className="editor-context-menu" preserveSelection>
       <div onKeyDown={keyDown}>
-        {info.taskId && <>
+        {!table && info.taskId && <>
           {info.inPlan && info.groupId && item('新建下一条事项', <Plus size={17} />, () => api.newTaskAfter(info.taskId!))}
           {info.groupId && item('编辑本次属性', <Pilcrow size={17} />, () => act(() => onEditTaskProps(info.taskId!, point)))}
           {item('事项详情', <Info size={17} />, () => onOpenTask(info.taskId!))}
@@ -59,7 +62,7 @@ export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAct
           {item('删除事项', <Trash2 size={17} />, () => act(() => api.deleteCurrentLine()))}
           <div className="separator" />
         </>}
-        {info.groupId && <>
+        {!table && info.groupId && <>
           <HoverSubmenu label="计划框" icon={<ListTodo size={17} />} itemRole="menuitem">
             {item('新建事项', <Plus size={17} />, () => api.addPlanTask(info.groupId!))}
             {item('设为默认计划框', <Check size={17} />, () => onSetDefaultGroup(info.groupId!))}
@@ -87,16 +90,16 @@ export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAct
             <div className="separator" />
             {item('删除表格', <Trash2 size={17} />, () => onTableAction('delete-table'))}
           </HoverSubmenu>
-          <div className="separator" />
+          {!onlyTable && <div className="separator" />}
         </>}
-        <HoverSubmenu label="文本格式" icon={<Bold size={17} />} itemRole="menuitem">
+        {!onlyTable && !restricted && <HoverSubmenu label="文本格式" icon={<Bold size={17} />} itemRole="menuitem">
           {item('加粗', <Bold size={17} />, () => api.wrapSelection('**', '**'), false, false, 'Ctrl+B')}
           {item('倾斜', <Italic size={17} />, () => api.wrapSelection('*', '*'), false, false, 'Ctrl+I')}
           {item('删除线', <Strikethrough size={17} />, () => api.wrapSelection('~~', '~~'))}
           {item('高亮', <Highlighter size={17} />, () => api.wrapSelection('==', '=='))}
           {item('行内代码', <Code size={17} />, () => api.wrapSelection('`', '`'))}
-        </HoverSubmenu>
-        <HoverSubmenu label="段落设置" icon={<Pilcrow size={17} />} itemRole="menuitem">
+        </HoverSubmenu>}
+        {!table && !restricted && <HoverSubmenu label="段落设置" icon={<Pilcrow size={17} />} itemRole="menuitem">
           {item('无序列表', <List size={17} />, () => api.toggleLinePrefix('- '))}
           {item('有序列表', <ListOrdered size={17} />, () => api.toggleLinePrefix('1. '))}
           {item('任务列表', <ListTodo size={17} />, () => api.toggleLinePrefix('- [ ] '))}
@@ -106,26 +109,30 @@ export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAct
           <div className="separator" />
           {item('引用', <Quote size={17} />, () => api.toggleQuote())}
           {item('代码块', <Code size={17} />, () => api.toggleCodeBlock())}
-        </HoverSubmenu>
-        <HoverSubmenu label="插入" icon={<Plus size={17} />} itemRole="menuitem">
+        </HoverSubmenu>}
+        {!table && !restricted && <HoverSubmenu label="插入" icon={<Plus size={17} />} itemRole="menuitem">
           {isPlan && <>{item('计划框', <ListTodo size={17} />, insertPlan)}{info.hasSelection && item('转为计划框', <ListTodo size={17} />, () => api.convertSelectionToPlan())}<div className="separator" /></>}
           {item('图片', <Image size={17} />, onPickImage)}
           {item('标注', <MessageSquare size={17} />, () => api.insertSnippet('> [!💡]\n> \n'))}
           {item('表格', <Table size={17} />, () => api.insertSnippet('|  |  |\n| --- | --- |\n|  |  |', 2))}
           {item('代码块', <Code size={17} />, () => api.insertSnippet('```\n\n```', 4))}
           {item('分割线', <Minus size={17} />, () => api.insertSnippet('---'))}
-        </HoverSubmenu>
-        <div className="separator" />
-        {item('剪切', <Scissors size={17} />, clipboard('cut'), false, !info.hasSelection, 'Ctrl+X')}
-        {item('复制', <Copy size={17} />, clipboard('copy'), false, !info.hasSelection, 'Ctrl+C')}
-        {item('粘贴', <ClipboardPaste size={17} />, clipboard('paste'), false, false, 'Ctrl+V')}
-        {item('以纯文本形式粘贴', <ClipboardType size={17} />, clipboard('pastePlain'))}
-        {item('全选', <SquareDashed size={17} />, () => api.selectAll(), false, false, 'Ctrl+A')}
-        <div className="separator" />
-        {item('撤销', <Undo2 size={17} />, () => api.undo())}
-        {item('重做', <Redo2 size={17} />, () => api.redo())}
-        <div className="separator" />
-        <button type="button" role="menuitem" className="menu-item danger" data-no-tooltip="" onClick={() => act(() => api.deleteCurrentLine())}><Trash2 size={17} /><span>删除当前行</span></button>
+        </HoverSubmenu>}
+        {!onlyTable && <>
+          <div className="separator" />
+          {item('剪切', <Scissors size={17} />, clipboard('cut'), false, !info.hasSelection, 'Ctrl+X')}
+          {item('复制', <Copy size={17} />, clipboard('copy'), false, !info.hasSelection, 'Ctrl+C')}
+          {item('粘贴', <ClipboardPaste size={17} />, clipboard('paste'), false, false, 'Ctrl+V')}
+          {item('以纯文本形式粘贴', <ClipboardType size={17} />, clipboard('pastePlain'))}
+          {item('全选', <SquareDashed size={17} />, () => api.selectAll(), false, false, 'Ctrl+A')}
+          <div className="separator" />
+          {item('撤销', <Undo2 size={17} />, () => api.undo())}
+          {item('重做', <Redo2 size={17} />, () => api.redo())}
+        </>}
+        {!table && !info.inCodeBlock && !info.inCalloutHeader && <>
+          <div className="separator" />
+          <button type="button" role="menuitem" className="menu-item danger" data-no-tooltip="" onClick={() => act(() => api.deleteCurrentLine())}><Trash2 size={17} /><span>删除当前行</span></button>
+        </>}
       </div>
     </ContextCard>
   );

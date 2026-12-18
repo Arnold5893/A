@@ -86,6 +86,8 @@
 .text-editor-shell .cm-md-image-frame .image-resize-handle::after{content:'';position:absolute;right:3px;bottom:3px;width:8px;height:8px;border-right:2px solid var(--theme-muted,#8a8a8a);border-bottom:2px solid var(--theme-muted,#8a8a8a);border-bottom-right-radius:2px}
 .text-editor-shell .cm-md-plan-table-widget{margin:10px 0}
 .text-editor-shell .cm-md-plan-table-widget .record-group{margin:0;min-height:0}
+.text-editor-shell .plan-draft-row{display:flex;align-items:center;min-height:34px;padding:4px 6px}
+.text-editor-shell .plan-draft-row input{width:100%;min-width:120px;box-sizing:border-box}
 .text-editor-shell .cm-md-plan-table-fallback{border:1px dashed var(--theme-line,#d8d8d8);border-radius:6px;padding:10px 14px;color:var(--theme-muted,#8a8a8a);font-size:14px}
 .plan-props-popover{position:fixed;z-index:70;width:360px;max-width:calc(100vw - 24px);max-height:min(420px,calc(100vh - 24px));overflow:auto;background:var(--theme-surface,#fff);border:1px solid var(--theme-line,#ddd);border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.16);padding:10px 12px}
 .plan-props-header{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--theme-muted,#666)}
