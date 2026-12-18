@@ -45,13 +45,13 @@ it('automatic backup skips unchanged data; damaged restore preserves current dat
  const directory=await mkdtemp(join(tmpdir(),'a-backup-'));const w=new LocalWorkspace(directory);
  try{await w.open();await w.request('bootstrap');const field=(await w.request('createField',{name:'优先级',type:'multi',options:['高','中','低']}) as {data:{id:string}}).data;
   const row=(await w.request('createTask',{title:'备份记录',directRecords:true}) as {data:{id:string;version:number}}).data;
-  await w.request('updateTask',{id:row.id,expectedVersion:row.version,completed:false,progressPercent:0,customValues:{[field.id]:['高','低']}});
+  await w.request('updateTask',{id:row.id,expectedVersion:row.version,completed:false,customValues:{[field.id]:['高','低']}});
   await w.request('addTime',{id:row.id,durationSeconds:0,note:'零值必须保留'});
   await w.request('comment',{id:row.id,body:'私人评论',clientMutationId:crypto.randomUUID()});
   await w.createBackup();const names=await readdir(w.status().backupDirectory);await w.createBackup();expect(await readdir(w.status().backupDirectory)).toEqual(names);
   const broken=join(directory,'broken.json');await writeFile(broken,'{"format":"A-workspace","version":1,"tables":{},"checksum":"broken"}');await expect(w.restore(broken)).rejects.toThrow();expect((await w.request('task',{id:row.id}) as {data:{title:string}}).data.title).toBe('备份记录');
-  await w.request('deleteTask',{id:row.id});await w.restore(join(w.status().backupDirectory,names[0]));const restored=(await w.request('task',{id:row.id}) as {data:{completed:boolean;progressPercent:number;entries:{durationSeconds:number}[];customValues:unknown}}).data;
-  expect(restored).toMatchObject({completed:false,progressPercent:0,entries:[{durationSeconds:0}],customValues:{[field.id]:['高','低']}});
+  await w.request('deleteTask',{id:row.id});await w.restore(join(w.status().backupDirectory,names[0]));const restored=(await w.request('task',{id:row.id}) as {data:{completed:boolean;entries:{durationSeconds:number}[];customValues:unknown}}).data;
+  expect(restored).toMatchObject({completed:false,entries:[{durationSeconds:0}],customValues:{[field.id]:['高','低']}});
   expect((await w.request('comments',{id:row.id}) as {data:{body:string}[]}).data[0].body).toBe('私人评论');
  }finally{await w.close();await rm(directory,{recursive:true,force:true});}
 },30000);

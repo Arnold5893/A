@@ -42,7 +42,7 @@ export async function patchTask(task:TaskDTO,patch:Record<string,unknown>){
    if(patch.recordDate!==undefined||patch.scheduledStart!==undefined||patch.targetDocumentId!==undefined)for(const flush of documentFlushers.values())await flush();
    const cached=queryClient.getQueryData<TaskDTO|null>(['task',task.id]);if(cached===null)return task;
    const latest=cached&&cached.version>=task.version?cached:task;
-   const optimistic={...latest,...Object.fromEntries(Object.entries(patch).filter(([key])=>['completed','title','recordDate','scheduledStart','scheduledEnd','progressPercent','reflection'].includes(key)))};
+   const optimistic={...latest,...Object.fromEntries(Object.entries(patch).filter(([key])=>['completed','title','recordDate','scheduledStart','scheduledEnd','reflection'].includes(key)))};
    publishTask(optimistic);
    try{const result=await api<TaskDTO>('updateTask',{id:task.id,expectedVersion:latest.version,clientMutationId:crypto.randomUUID(),...patch});publishTask(result);invalidate();if(result.undoToken)window.dispatchEvent(new CustomEvent('a:task-moved',{detail:result}));return result;}
 

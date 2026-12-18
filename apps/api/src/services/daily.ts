@@ -2,7 +2,7 @@ import {planHabitIssues} from './habit-status.js';
 import {attachPlacement,detachPlacement,relocateIn} from './plan-placement.js';
 import {rescheduleTimestamp} from '../../../../packages/date/index.js';
 import { randomUUID } from 'node:crypto';
-import { transact, type Tx } from '../db/index.js';
+import { db, transact, type Tx } from '../db/index.js';
 import {dailyPlanTitle} from '../../../../packages/date/daily-title.js';
 import { today } from '../../../../packages/date/index.js';
 import { createNodeIn, syncReferences } from './documents.js';
@@ -11,6 +11,9 @@ import { syncPlanMembership } from './connections.js';
 import { insertReference } from './tasks.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
 export async function initialize(ownerId: string) {
+  // Normal opens are read-only. Concurrent first opens still recheck under the owner lock.
+  const existing = await db.userSetting.findUnique({ where: { ownerId } });
+  if (existing?.initialized) return existing;
   return transact(ownerId, async tx => {
     const setting = await tx.userSetting.findUnique({ where: { ownerId } }); if (setting?.initialized) return setting;
     const plan = await createNodeIn(tx, ownerId, { kind: 'folder', title: '每日计划' });

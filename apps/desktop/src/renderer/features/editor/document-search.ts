@@ -1,10 +1,25 @@
 import type {Editor} from '@tiptap/core';
 import type {Node} from '@tiptap/pm/model';
 import {closeHistory} from '@tiptap/pm/history';
+import type {EditorView} from '@codemirror/view';
 export type TextMatch={from:number;to:number};
 let active:Editor|null=null;
+let activeView:EditorView|null=null;
 export const activeDocumentEditor=()=>active&&!active.isDestroyed?active:null;
+export const activeSearchView=()=>activeView&&activeView.dom.isConnected?activeView:null;
 export function registerSearchEditor(editor:Editor){active=editor;window.dispatchEvent(new Event('a:search-editor'));return()=>{if(active===editor){active=null;window.dispatchEvent(new Event('a:search-editor'));}};}
+export function registerSearchView(view:EditorView){activeView=view;window.dispatchEvent(new Event('a:search-editor'));return()=>{if(activeView===view){activeView=null;window.dispatchEvent(new Event('a:search-editor'));}};}
+export function replaceDocumentRanges(view:EditorView,query:string,replacement:string,ranges:TextMatch[]){
+ if(!query)return 0;
+ const lower=query.toLowerCase();
+ const changes=ranges
+  .filter(range=>range.from>=0&&range.to<=view.state.doc.length&&range.from<range.to&&view.state.sliceDoc(range.from,range.to).toLowerCase()===lower)
+  .sort((a,b)=>b.from-a.from)
+  .map(range=>({from:range.from,to:range.to,insert:replacement}));
+ if(!changes.length)return 0;
+ view.dispatch({changes});
+ return changes.length;
+}
 export function textOccurrences(text:string,query:string){
  if(!query)return [];
  const pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu');

@@ -25,9 +25,9 @@ it('日期筛选排除无日期及范围外记录，同日按开始时间排序�
  expect((await sorted(prefix,'recordDate','asc')).meta.totalCount).toBe(6);
 });
 it.each(['asc','desc'] as const)('日期、数字、复选框正确排序且空值在后：%s',async direction=>{
- const {prefix,tasks}=await seed([{ownerId,recordDate:'2026-12-01',progressPercent:0,completed:false},{ownerId,recordDate:null,progressPercent:null,completed:null},{ownerId,recordDate:'2026-12-03',progressPercent:90,completed:true}]);
+ const {prefix,tasks}=await seed([{ownerId,recordDate:'2026-12-01',estimatedMinutes:0,completed:false},{ownerId,recordDate:null,estimatedMinutes:null,completed:null},{ownerId,recordDate:'2026-12-03',estimatedMinutes:90,completed:true}]);
  const expected=direction==='asc'?[tasks[0].id,tasks[2].id,tasks[1].id]:[tasks[2].id,tasks[0].id,tasks[1].id];
- for(const key of ['recordDate','progressPercent','completed'])expect((await sorted(prefix,key,direction)).data.map(task=>task.id)).toEqual(expected);
+ for(const key of ['recordDate','estimatedMinutes','completed'])expect((await sorted(prefix,key,direction)).data.map(task=>task.id)).toEqual(expected);
 });
 it('文本在分页前按自然顺序排序，同值用稳定ID顺序，不在前端重排当前页',async()=>{
  const {prefix,tasks}=await seed(['文件10','文件2','阿','中','文件2'].map(title=>({ownerId,title})));

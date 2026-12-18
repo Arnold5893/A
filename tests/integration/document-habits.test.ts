@@ -21,7 +21,7 @@ describe.sequential('习惯开关的引用与事实保留',()=>{
  it('关闭只移除当前计划引用，重开复用身份、完成、用时；其他来源保持可见',async()=>{
   const id=(await request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2096-03-08'})).data.documentId;
   let doc=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;const habits=doc.tasks.filter(t=>t.habitId),habit=habits[0];expect(habits).toHaveLength(3);
-  await request('PATCH',`/tasks/${habit.id}`,{expectedVersion:habit.version,completed:true,progressPercent:35,reflection:'保留原记录'});
+  await request('PATCH',`/tasks/${habit.id}`,{expectedVersion:habit.version,completed:true,reflection:'保留原记录'});
   await request('POST',`/tasks/${habit.id}/time-entries`,{durationSeconds:1200,note:'保留这一段'});
   doc=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;
   const normal=(await request<TaskDTO>('POST','/tasks',{documentId:id,groupId:doc.groups[0].id,expectedDocumentVersion:doc.version,title:'普通事项保留'})).data;
@@ -36,7 +36,7 @@ describe.sequential('习惯开关的引用与事实保留',()=>{
   doc=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;expect(doc.includeHabits).toBe(false);expect(doc.tasks.map(t=>t.id)).toEqual([normal.id]);
   expect((await request<DocumentDTO>('GET',`/documents/${other.id}`)).data.tasks.map(t=>t.id)).toEqual([habit.id]);
   expect((await request<TaskDTO[]>('GET','/records')).data.some(t=>t.id===habit.id)).toBe(true);
-  const fact=(await request<TaskDTO>('GET',`/tasks/${habit.id}`)).data;expect(fact).toMatchObject({completed:true,progressPercent:35,reflection:'保留原记录',actualSeconds:1200});expect(fact.entries?.[0]?.note).toBe('保留这一段');
+  const fact=(await request<TaskDTO>('GET',`/tasks/${habit.id}`)).data;expect(fact).toMatchObject({completed:true,reflection:'保留原记录',actualSeconds:1200});expect(fact.entries?.[0]?.note).toBe('保留这一段');
   await request('POST',`/documents/${id}/habits/ensure`,{});expect((await request<DocumentDTO>('GET',`/documents/${id}`)).data.tasks).toHaveLength(1);
   await Promise.all(Array.from({length:3},()=>request('PATCH',`/documents/${id}/settings`,{includeHabits:true})));
   doc=(await request<DocumentDTO>('GET',`/documents/${id}`)).data;expect(doc.tasks.filter(t=>t.habitId).map(t=>t.id).sort()).toEqual(habits.map(t=>t.id).sort());expect(doc.tasks).toHaveLength(4);expect(doc.tasks.find(t=>t.id===habit.id)?.actualSeconds).toBe(1200);

@@ -8,7 +8,7 @@ import {local,openLocal} from './local/client.js';
 // 共享服务地址随安装包固化，用户端不提供配置入口；开发与测试用 A_SHARE_URL 或 config.json 覆盖。
 const DEFAULT_SHARE_SERVER='https://8.160.176.41';
 let token:string|null=null;let user:UserDTO|null=null;let cloudUser:UserDTO|null=null;let serverUrl='';let deviceId='';
-let sharedWithMe:BootstrapDTO['sharedWithMe']=[];let error:string|null=null;let lastPublished:string|null=null;
+let sharedWithMe:BootstrapDTO['sharedWithMe']=[];let error:string|null=null;let lastPublished:string|null=null;let lastBootstrapAt=0;
 let enabled=false;let busy=false;let failures=0;let retryAt=0;
 let identityEpoch=0;let credentialWrites:Promise<void>=Promise.resolve();
 type Binding={accountId:string;server:string;workspaceId:string;deviceId:string;instance:string;generation:string;revision:number};
@@ -46,8 +46,8 @@ async function cloudRequest(operation:Operation,input:Record<string,unknown>={})
  delete rest.scope;const suffix=method==='GET'&&Object.keys(rest).length?'?'+new URLSearchParams(Object.entries(rest).filter(([,v])=>v!==undefined&&v!==null).map(([k,v])=>[k,String(v)])).toString():'';
  return cloudFetch(`/api/v1${path}${suffix}`,method,method==='GET'||method==='DELETE'?undefined:rest);
 }
-async function cloudBootstrap(){const result=await cloudRequest('cloudBootstrap') as {data:{user:UserDTO;sharedWithMe:BootstrapDTO['sharedWithMe']}};cloudUser=result.data.user;sharedWithMe=result.data.sharedWithMe;await remember();}
-export async function login(input:{email:string;password:string;name?:string;timezone:string;register:boolean}){const result=await cloudFetch(input.register?'/api/auth/sign-up/email':'/api/auth/sign-in/email','POST',input) as unknown as {user:UserDTO};cloudUser=result.user;await remember();return result.user;}
+async function cloudBootstrap(){const before=JSON.stringify([cloudUser,sharedWithMe]);const result=await cloudRequest('cloudBootstrap') as {data:{user:UserDTO;sharedWithMe:BootstrapDTO['sharedWithMe']}};cloudUser=result.data.user;sharedWithMe=result.data.sharedWithMe;if(before!==JSON.stringify([cloudUser,sharedWithMe]))await remember();}
+export async function login(input:{email:string;password:string;name?:string;timezone:string;register:boolean}){identityEpoch++;const result=await cloudFetch(input.register?'/api/auth/sign-up/email':'/api/auth/sign-in/email','POST',input) as unknown as {user:UserDTO};cloudUser=result.user;await remember();return result.user;}
 export async function sendCode(email:string){await cloudFetch('/api/auth/email-otp/send-verification-otp','POST',{email,type:'sign-in'});}
 export async function verifyCode(email:string,otp:string){identityEpoch++;await cloudFetch('/api/auth/sign-in/email-otp','POST',{email,otp,name:email.split('@')[0],timezone:user?.timezone??'Asia/Shanghai'});await cloudBootstrap();error=null;}
 export async function logout(){identityEpoch++;const path=sessionPath(),previousToken=token,previousServer=serverUrl;enabled=false;token=null;cloudUser=null;sharedWithMe=[];error=null;const forgotten=forgetSession(path);if(previousToken&&previousServer)void fetchService(`${previousServer}/api/auth/sign-out`,{method:'POST',headers:{Origin:previousServer,Authorization:`Bearer ${previousToken}`},redirect:'error'},2000).catch(()=>{});await local('meta.set',{key:'cloudEnabled',value:'false'});await local('meta.set',{key:'sharingPaused',value:'true'});await forgotten;}
@@ -84,9 +84,13 @@ export async function synchronize(){
   while(revocations.length){await cloudRequest('revokeShare',{id:revocations[0]});revocations.shift();await local('meta.set',{key:revocationKey,value:JSON.stringify(revocations)});}
   const revision=await local<number>('revision');
   if(own.revision>revision){await local('meta.set',{key:'sharingPaused',value:'true'});throw new Error('服务器版本比本地新，已暂停覆盖；请核对恢复来源');}
-  if(own.revision!==revision){const snapshot=await local<{revision:number;workspaceId:string;tasks:unknown[];fields:unknown[]}>('projection');await cloudRequest('publishSnapshot',{deviceId,generation:binding.generation,snapshot});binding.revision=snapshot.revision;}else binding.revision=revision;
-  if(epoch!==identityEpoch)return;await local('meta.set',{key:'binding',value:JSON.stringify(binding)});
-  await cloudBootstrap();lastPublished=new Date().toISOString();error=null;failures=0;retryAt=0;
+  let published=false;
+  if(own.revision!==revision){const snapshot=await local<{revision:number;workspaceId:string;tasks:unknown[];fields:unknown[]}>('projection');await cloudRequest('publishSnapshot',{deviceId,generation:binding.generation,snapshot});binding.revision=snapshot.revision;published=true;}else binding.revision=revision;
+  if(epoch!==identityEpoch)return;
+  const nextBinding=JSON.stringify(binding);if(nextBinding!==raw)await local('meta.set',{key:'binding',value:nextBinding});
+  // 没有新发布时不必每 15 秒重新拉取账号资料/重写加密会话文件；资料变化仍定期刷新。
+  if(published||Date.now()-lastBootstrapAt>300000){lastBootstrapAt=Date.now();await cloudBootstrap();}
+  if(published)lastPublished=new Date().toISOString();error=null;failures=0;retryAt=0;
  }catch(e){if(epoch===identityEpoch){error=(e as Error).message;retryAt=Date.now()+Math.min(300000,15000*2**Math.min(failures++,5));}throw e;}finally{busy=false;}
 }
 export async function spaces():Promise<{spaces:SharedSpaceBinding[];activeWorkspaceId:string|null}>{

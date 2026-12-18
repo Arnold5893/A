@@ -18,7 +18,6 @@ test('Today 日期固定、不再提供说明编辑，选择未创建日期后�
   await page.screenshot({path:'.local/notes/screenshots/today-fixed-date.png'});
   await page.evaluate(async()=>{await window.aDesktop!.request('createTask',{title:'空关联验收',directRecords:true});await window.aDesktop!.request('savePreference',{contextKey:'records',dateFilter:{mode:'all',unit:'week',count:1}});});await page.getByRole('button',{name:'总记录',exact:true}).first().click();
   const relation=page.getByLabel('关联资料',{exact:true}).first();await expect(relation).toHaveValue('');await expect(relation).toHaveCSS('color','rgba(0, 0, 0, 0)');await expect(relation.locator('option').first()).toHaveText('无');
-  await page.getByRole('button',{name:'进度列菜单',exact:true}).click();await expect(page.getByText('属性：百分比',{exact:true})).toHaveCount(0);await page.getByRole('heading',{name:'总记录',exact:true}).click();
   await relation.click();await expect.poll(()=>relation.evaluate(element=>element.matches(':open'))).toBe(true);await page.screenshot({path:'.local/notes/screenshots/empty-relation-options.png'});await page.keyboard.press('Escape');
  }finally{await app.close();}
 });

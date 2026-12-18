@@ -19,6 +19,12 @@ const isoWeek = (date: string) => {
   firstThursday.setUTCDate(firstThursday.getUTCDate() - ((firstThursday.getUTCDay() + 6) % 7) + 3);
   return 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * DAY));
 };
+/** ISO 周所属年份（跨年周按周四所在年份，如 2024-12-30 属于 2025 年第 1 周）。 */
+const isoWeekYear = (date: string) => {
+  const target = at(date);
+  target.setUTCDate(target.getUTCDate() - weekdayIndex(date) + 3);
+  return target.getUTCFullYear();
+};
 
 const heading = (level: number, text = ''): ReportNode => ({ type: 'heading', attrs: { level }, content: text ? [{ type: 'text', text }] : [] });
 const paragraph = (text = ''): ReportNode => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] });
@@ -106,11 +112,11 @@ function weekBody(data: ReportData, start: string, days: number) {
   body.push(heading(3, '习惯'));
   if (!data.habits.length) body.push(paragraph('没有启用中的习惯。'));
   else {
-    const span = Array.from({ length: 7 }, (_, index) => addDays(start, index));
+    const span = Array.from({ length: days }, (_, index) => addDays(start, index));
     body.push(bulletList(data.habits.map(habit => {
       const missed = span.filter(date => !data.occurrences.some(item => item.habitId === habit.id && item.recordDate === date && item.completed));
-      const summary = `${habit.title}：${7 - missed.length} / 7 天`;
-      if (!missed.length || missed.length === 7) return summary;
+      const summary = `${habit.title}：${days - missed.length} / ${days} 天`;
+      if (!missed.length || missed.length === days) return summary;
       return `${summary}（缺 ${missed.map(date => WEEKDAYS[weekdayIndex(date)]).join('、')}）`;
     })));
   }
@@ -156,14 +162,14 @@ async function reportIn(tx: Tx, ownerId: string, folderTitle: string, title: str
 }
 
 async function weekReport(tx: Tx, ownerId: string, weekStart: string) {
-  const id = await reportIn(tx, ownerId, '周报', `${weekStart.slice(0, 4)}年第${isoWeek(weekStart)}周周报`, weeklyTemplate());
+  const id = await reportIn(tx, ownerId, '周报', `${isoWeekYear(weekStart)}年第${isoWeek(weekStart)}周周报`, weeklyTemplate());
   const data = await collect(tx, ownerId, weekStart, addDays(weekStart, 5));
   if (hasData(data)) await appendSection(tx, id, '本周回顾', weekBody(data, weekStart, 6));
   return id;
 }
 
 async function monthReport(tx: Tx, ownerId: string, monthEnd: string, start: string, end: string) {
-  const id = await reportIn(tx, ownerId, '月报', `${monthLabel(monthEnd)}月报`, monthlyTemplate());
+  const id = await reportIn(tx, ownerId, '月报', `${monthLabel(monthEnd)}报`, monthlyTemplate());
   const data = await collect(tx, ownerId, start, end);
   if (hasData(data)) await appendSection(tx, id, '本月回顾', monthBody(data, start, end));
   return id;
@@ -179,7 +185,7 @@ export async function ensureReports(ownerId: string, date?: string) {
     if (weekdayIndex(today) === 6) await weekReport(tx, ownerId, weekStart);
 
     const previousStart = addDays(weekStart, -7);
-    if (hasData(await collect(tx, ownerId, previousStart, addDays(previousStart, 6)))) {
+    if (hasData(await collect(tx, ownerId, previousStart, addDays(previousStart, 5)))) {
       await weekReport(tx, ownerId, previousStart);
     }
 

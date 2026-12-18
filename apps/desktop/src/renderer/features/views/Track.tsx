@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { formatInTimeZone } from 'date-fns-tz';
 import { Plus, RefreshCw, Moon, Clock, X, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { TaskDTO, TimeSlotDTO, TimeSlotTaskType, WeekSlotsDTO } from '../../../../../../packages/contracts/index.js';
+import type { TaskDTO, TimeSlotDTO, TimeSlotTaskType, TodayDTO, WeekSlotsDTO } from '../../../../../../packages/contracts/index.js';
 import { shiftDay } from '../../../../../../packages/date/index.js';
 import { allTasks, api, queryClient, useApp } from '../../lib/api';
 import { LoadState } from '../../components/ui';
@@ -52,15 +52,14 @@ function categoryOfSlot(slot: TimeSlotDTO): Category {
 }
 
 export function Track() {
-  const { bootstrap } = useApp();
+  const { bootstrap, notify } = useApp();
   const zone = bootstrap.user.timezone;
-  const [sessionNow] = useState(() => new Date());
-  const [now, setNow] = useState(sessionNow);
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60 * 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const [lastSeen] = useState<string | null>(() => readLastSeen());
+  const [lastSeen, setLastSeen] = useState<string | null>(() => readLastSeen());
   const [dayOffset, setDayOffset] = useState(0);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -84,14 +83,20 @@ export function Track() {
   const slotsQuery = useQuery({ queryKey: ['track', date], queryFn: () => api<TimeSlotDTO[]>('listTimeSlots', { date }) });
   const tasksQuery = useQuery({ queryKey: ['track-tasks', date], queryFn: () => allTasks('calendar', { start: date, end: date }) });
   const tasks = tasksQuery.data ?? [];
-  const enabledHabits = bootstrap.habits.filter(habit => habit.enabled);
+  const enabledHabits = useMemo(() => bootstrap.habits.filter(habit => {
+    if (!habit.enabled) return false;
+    if (habit.activeFrom && habit.activeFrom > date) return false;
+    if (habit.activeUntil && habit.activeUntil < date) return false;
+    if (habit.daysOfWeek?.length && !habit.daysOfWeek.includes(new Date(`${date}T12:00:00Z`).getUTCDay())) return false;
+    return true;
+  }), [bootstrap.habits, date]);
 
   const slotMap = useMemo(() => new Map((slotsQuery.data ?? []).map(slot => [slot.hour, slot])), [slotsQuery.data]);
 
   const lastSeenDate = lastSeen ? new Date(lastSeen) : null;
   const validLastSeen = lastSeenDate && !Number.isNaN(lastSeenDate.getTime()) ? lastSeenDate : null;
   const cappedStart = validLastSeen
-    ? new Date(Math.max(validLastSeen.getTime(), sessionNow.getTime() - 24 * 60 * 60 * 1000))
+    ? new Date(Math.max(validLastSeen.getTime(), now.getTime() - 24 * 60 * 60 * 1000))
     : null;
   const startDate = cappedStart ? formatInTimeZone(cappedStart, zone, 'yyyy-MM-dd') : date;
   const startHour = cappedStart ? Number(formatInTimeZone(cappedStart, zone, 'H')) : 0;
@@ -154,14 +159,14 @@ export function Track() {
   const [noteEditorHour, setNoteEditorHour] = useState<number | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const habitTaskIds = useRef(new Map<string, string>());
+  const previousToday = useRef(today);
   const wheelRef = useRef<HTMLDivElement>(null);
   const pulseTimer = useRef<number | null>(null);
   const hoverTimer = useRef<number | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const noteClosedRef = useRef(false);
 
-  const habitTitles = new Set(bootstrap.habits.map(habit => habit.title));
-  const wheelTasks = tasks.filter(task => !task.habitId && !habitTitles.has(task.title));
+  const wheelTasks = tasks.filter(task => !task.habitId);
   const wheelItems: WheelItem[] = wheelTasks.length
     ? wheelTasks.map(task => ({ key: `task:${task.id}`, kind: 'task' as const, taskId: task.id, title: task.title }))
     : [{ key: 'empty', kind: 'empty' as const, title: '' }];
@@ -224,6 +229,23 @@ export function Track() {
     };
   }, []);
 
+  // 桌面端长时间停在轨迹页跨过 0 点：重置补记状态，按新一天重新计算离开时长。
+  useEffect(() => {
+    if (previousToday.current === today) return;
+    previousToday.current = today;
+    setLastSeen(readLastSeen());
+    setDayOffset(0);
+    setCatchupItems(null);
+    setCatchupDone(false);
+    setCatchupResults(new Map());
+    setOpenCatchupKey(null);
+    setFocusCatchupKey(null);
+    setOpenPastHour(null);
+    setDetailCard(null);
+    setNoteEditorHour(null);
+    setNoteDraft('');
+  }, [today]);
+
   useEffect(() => {
     if (catchupItems !== null || !catchupQuery.isSuccess) return;
     setCatchupItems(candidates.filter(item => !validSlotKeys.has(item.key)));
@@ -246,17 +268,23 @@ export function Track() {
   }, [catchupDone, catchupItems, catchupResults, slotsQuery, queryClient]);
 
   const ensureHabitTask = async (habitId: string, title: string) => {
-    const cached = habitTaskIds.current.get(habitId);
+    const cacheKey = `${date}:${habitId}`;
+    const cached = habitTaskIds.current.get(cacheKey);
     if (cached) return cached;
-    const existing = tasksQuery.data?.find(task => task.title === title);
-    if (existing) {
-      habitTaskIds.current.set(habitId, existing.id);
-      return existing.id;
+    // 只复用真正属于该习惯的当天事项，不能按标题匹配（同名普通待办不是习惯打卡）。
+    let existing = tasksQuery.data?.find(task => task.habitId === habitId);
+    if (!existing) {
+      const day = await api<TodayDTO>('resolveToday', { date });
+      if (day.documentId) {
+        await api('ensureHabits', { id: day.documentId });
+        const result = await tasksQuery.refetch();
+        const list = result.data ?? (await allTasks('calendar', { start: date, end: date }));
+        existing = list.find(task => task.habitId === habitId);
+      }
     }
-    const task = await api<TaskDTO>('createTask', { title, recordDate: date, directCalendar: true });
-    habitTaskIds.current.set(habitId, task.id);
-    await tasksQuery.refetch();
-    return task.id;
+    if (!existing) throw new Error(`当天还没有生成这个习惯事项：${title}`);
+    habitTaskIds.current.set(cacheKey, existing.id);
+    return existing.id;
   };
 
   const refreshSlots = async () => {
@@ -348,7 +376,7 @@ export function Track() {
     if (hour > currentHour) {
       let taskId = payload.taskId;
       if (!taskId && payload.habitId) {
-        try { taskId = await ensureHabitTask(payload.habitId, payload.title ?? ''); } catch (error) { console.error(error); return; }
+        try { taskId = await ensureHabitTask(payload.habitId, payload.title ?? ''); } catch (error) { console.error(error); notify((error as Error).message); return; }
       }
       if (taskId) await writePlan(hour, taskId);
       return;
@@ -358,7 +386,7 @@ export function Track() {
 
     let taskId = payload.taskId;
     if (!taskId && payload.habitId) {
-      try { taskId = await ensureHabitTask(payload.habitId, payload.title ?? ''); } catch (error) { console.error(error); return; }
+      try { taskId = await ensureHabitTask(payload.habitId, payload.title ?? ''); } catch (error) { console.error(error); notify((error as Error).message); return; }
     }
     if (!taskId) return;
     const next = new Map((slotMap.get(hour)?.tasks ?? []).map(task => [task.taskId, task.type]));

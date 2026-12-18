@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, subDays, getISOWeek } from 'date-fns';
+import { useQuery } from '@tanstack/react-query';
+import { format, startOfWeek, startOfMonth, endOfMonth, subDays, getISOWeek } from 'date-fns';
 import { X } from 'lucide-react';
-import { allTasks } from '../../lib/api';
+import { listApi } from '../../lib/api';
+import type { TaskDTO } from '../../../../../../packages/contracts/index.js';
 
 type Reminder = { key: string; text: string };
 
@@ -31,7 +33,6 @@ function writeDismissed(date: string, keys: string[]) {
 export function TodayReminders({ date }: { date: string }) {
   const safeDate = DATE_RE.test(date) ? date : null;
   const [dismissed, setDismissed] = useState<string[]>(() => (safeDate ? readDismissed(safeDate) : []));
-  const [counts, setCounts] = useState<{ day: number; week: number; month: number } | null>(null);
 
   useEffect(() => {
     setDismissed(safeDate ? readDismissed(safeDate) : []);
@@ -44,9 +45,7 @@ export function TodayReminders({ date }: { date: string }) {
     return {
       base,
       weekStart: format(startOfWeek(base, { weekStartsOn: 1 }), 'yyyy-MM-dd'),
-      weekEnd: format(endOfWeek(base, { weekStartsOn: 1 }), 'yyyy-MM-dd'),
       monthStart: format(startOfMonth(base), 'yyyy-MM-dd'),
-      monthEnd: format(endOfMonth(base), 'yyyy-MM-dd'),
       dayBefore: format(subDays(base, 1), 'yyyy-MM-dd'),
       weekday: base.getDay(),
       dayOfMonth: base.getDate(),
@@ -54,36 +53,44 @@ export function TodayReminders({ date }: { date: string }) {
     };
   }, [safeDate]);
 
-  useEffect(() => {
-    if (!calendar) return;
-    let active = true;
-    const incomplete = async (start: string, end: string) => {
-      const tasks = await allTasks('calendar', { start, end });
-      return tasks.filter(task => !task.habitId && !task.completed && task.recordDate && task.recordDate >= start && task.recordDate <= end).length;
-    };
-    void Promise.all([
-      incomplete(calendar.dayBefore, calendar.dayBefore),
-      incomplete(calendar.weekStart, calendar.weekEnd),
-      incomplete(calendar.monthStart, calendar.monthEnd)
-    ])
-      .then(([day, week, month]) => {
-        if (active) setCounts({ day, week, month });
-      })
-      .catch(() => {
-        /* 统计失败时不打断页面 */
-      });
-    return () => {
-      active = false;
-    };
-  }, [calendar]);
+  const countsQuery = useQuery({
+    queryKey: ['today-reminders', safeDate],
+    queryFn: async ({ signal }) => {
+      const find = calendar!;
+      const weekly = find.weekday === 0;
+      const monthly = find.dayOfMonth === 15 || find.lastOfMonth;
+      let start = find.dayBefore;
+      if (weekly && find.weekStart < start) start = find.weekStart;
+      if (monthly && find.monthStart < start) start = find.monthStart;
+      // 重叠区间只读一次；逐页计数，不为提醒缓存每一条完整事项。
+      const counts = { day: 0, week: 0, month: 0 };
+      let cursor: string | null = null;
+      do {
+        signal.throwIfAborted();
+        const page: { data: TaskDTO[]; meta: { nextCursor: string | null } } =
+          await listApi<TaskDTO>('calendar', { start, end: find.dayBefore, limit: 200, ...(cursor ? { cursor } : {}) });
+        for (const task of page.data) {
+          const day = task.recordDate;
+          if (task.habitId || task.completed || !day || day < start || day > find.dayBefore) continue;
+          if (day === find.dayBefore) counts.day++;
+          if (weekly && day >= find.weekStart) counts.week++;
+          if (monthly && day >= find.monthStart) counts.month++;
+        }
+        cursor = page.meta.nextCursor;
+      } while (cursor);
+      return counts;
+    },
+    enabled: !!calendar
+  });
+  const counts = countsQuery.data ?? null;
 
   const reminders = useMemo(() => {
     const list: Reminder[] = [];
     if (!calendar) return list;
     if (counts) {
-      if (counts.day > 0) list.push({ key: 'review-day', text: `你在过去一天中有 ${counts.day} 项代办没有完成` });
-      if (calendar.weekday === 0 && counts.week > 0) list.push({ key: 'review-week', text: `你在过去一周中有 ${counts.week} 项代办没有完成` });
-      if ((calendar.dayOfMonth === 15 || calendar.lastOfMonth) && counts.month > 0) list.push({ key: 'review-month', text: `你在过去一个月中有 ${counts.month} 项代办没有完成` });
+      if (counts.day > 0) list.push({ key: 'review-day', text: `昨天还有 ${counts.day} 项待办未完成` });
+      if (counts.week > 0) list.push({ key: 'review-week', text: `本周截至昨天还有 ${counts.week} 项待办未完成` });
+      if (counts.month > 0) list.push({ key: 'review-month', text: `本月截至昨天还有 ${counts.month} 项待办未完成` });
     }
     if (calendar.weekday === 1) list.push({ key: 'plan-week', text: `第 ${getISOWeek(calendar.base)} 周开始，要写写周计划吗？` });
     if (calendar.weekday === 0) list.push({ key: 'summary-week', text: '本周结束，要写写周总结吗？' });
@@ -103,7 +110,7 @@ export function TodayReminders({ date }: { date: string }) {
           <button
             type="button"
             className="today-reminder-close"
-            aria-label="关闭提醒"
+            aria-label={`关闭提醒：${item.text}`}
             onClick={() => {
               const next = [...dismissed, item.key];
               setDismissed(next);

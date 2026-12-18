@@ -13,8 +13,7 @@
 .date-picker .date-grid,.temporal-calendar .date-grid{grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--picker-day-gap) 0}
 .date-picker .date-grid button,.temporal-calendar .date-grid button{width:100%;height:var(--picker-day-height);font-size:13px}
 .date-picker .date-grid .weekday,.temporal-calendar .date-grid .weekday{font-size:11px;padding:5px 0}
-.document-top-actions .save-state{width:112px;min-width:112px;min-height:24px;justify-content:flex-end;white-space:nowrap;flex:none}
-.document-top-actions .save-state>svg{flex:none}
+.document-top-actions .save-state{width:112px;min-width:112px;min-height:24px;justify-content:flex-end;white-space:nowrap;flex:none}.document-top-actions .save-state>svg{flex:none}
 .hcm-footer>[role=status]{min-height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
 @media(max-width:380px){.modal-form .form-columns{grid-template-columns:minmax(0,1fr)}}
 

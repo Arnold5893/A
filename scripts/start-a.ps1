@@ -32,35 +32,36 @@ if ($running) {
   exit 0
 }
 
-# 2) 端口被占但 API 不健康：结束占用者，否则新进程起不来
+# 2) 端口被占：只清理属于本项目的进程，其他程序占用时直接跳过
 $apiReady = Test-ApiReady
 $listeners = Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue
-if ($listeners -and -not $apiReady) {
+$foreign = @()
+if ($listeners) {
   foreach ($ownerPid in ($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
     $owner = Get-Process -Id $ownerPid -ErrorAction SilentlyContinue
-    if ($owner -and $owner.ProcessName -in @('node', 'cmd')) {
+    if (-not $owner) { continue }
+    $info = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerPid" -ErrorAction SilentlyContinue
+    $cmdLine = [string]$info.CommandLine
+    $ownedByProject = ($owner.Path -like "$Project*") -or ($cmdLine -match 'gitpro[\\/]A(?![A-Za-z0-9_.-])')
+    if (-not $ownedByProject) { $foreign += $owner; continue }
+    if (-not $apiReady -and $owner.ProcessName -in @('node', 'cmd')) {
       Write-Log ("killing unhealthy {0} {1} on 3001" -f $owner.ProcessName, $ownerPid)
       Stop-Process -Id $ownerPid -Force
     }
   }
-  Start-Sleep -Milliseconds 600
-}
-
-# 2.1) 端口被非本项目进程占着（典型是指向远端的 SSH 隧道）：本地 API 绑不上，
-# 启动后也只会连到别人的服务器，直接写明原因，避免又出现“邮箱登录未开启”这类远端错误。
-$foreign = $listeners | ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } |
-  Where-Object { $_.ProcessName -notin @('node', 'cmd') }
-if ($foreign) {
-  $names = ($foreign | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ','
-  Write-Log "port 3001 held by $names, skip launching"
-  exit 2
+  if ($foreign) {
+    $names = ($foreign | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ','
+    Write-Log "port 3001 held by $names, skip launching"
+    exit 2
+  }
+  if (-not $apiReady) { Start-Sleep -Milliseconds 600 }
 }
 
 # 2.5) 没有 Electron 说明上次的 dev 栈已经废弃：清掉残留的 electron-vite / dev-desktop / vite。
 # 留着它们会占住 5173，新实例只能换端口，Electron 打开时容易白屏（ERR_FAILED）。
 # 健康的 API 进程保留，启动器会直接复用，省掉冷启动。
 $stale = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-  $_.Name -eq 'node.exe' -and $_.CommandLine -match 'gitpro[\\/]A'
+  $_.Name -eq 'node.exe' -and $_.CommandLine -match 'gitpro[\\/]A(?![A-Za-z0-9_.-])'
 }
 foreach ($process in $stale) {
   if ($process.CommandLine -match 'apps/api/src/server' -and $apiReady) { continue }
@@ -83,8 +84,10 @@ if (Test-Path $configPath) {
       $isLocal = $uri.Host -in @('localhost', '127.0.0.1', '[::1]')
       if ($isLocal -and $uri.Port -ne [int]$apiPort) {
         $fixed = "http://localhost:$apiPort"
-        [System.IO.File]::WriteAllText($configPath, ('{"serverUrl":"' + $fixed + '"}'), (New-Object System.Text.UTF8Encoding($false)))
-        Write-Log ("config serverUrl {0} != API port {1}, pointed to {2}" -f $config.serverUrl, $apiPort, $fixed)
+        $config.serverUrl = $fixed
+        $json = $config | ConvertTo-Json -Depth 10
+        [System.IO.File]::WriteAllText($configPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Log ("config serverUrl {0} != API port {1}, pointed to {2}" -f $uri.Port, $apiPort, $fixed)
       }
     }
   } catch {

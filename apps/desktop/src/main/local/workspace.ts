@@ -9,41 +9,26 @@ import {registerBusinessRoutes,type Handler} from '../../../../api/src/routes/bu
 import {operations,type Operation,type UserDTO,type TaskDTO,type FieldDTO} from '../../../../../packages/contracts/index.js';
 import {NodeSQLite} from './sqlite-adapter.js';
 import {schemaSQL,creationModels} from './schema.js';
+import {migrate,SCHEMA_VERSION} from './migrations.js';
 
 const hash=(data:string|Uint8Array)=>createHash('sha256').update(data).digest('hex');
 const assetPattern=/data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}/g;
 const tokenPattern=/a-asset:([a-f0-9]{64})/g;
 const excluded=new Set(['Session','Account','Verification','ShareGrant','PublishedSpace','ServerIdentity']);
-/** 本地库结构版本：schema 变更时 +1，并在下方补一条迁移。 */
-const SCHEMA_VERSION=2;
-const migrations:{version:number;statements:string[]}[]=[
-  {version:2,statements:[
-    `CREATE TABLE IF NOT EXISTS "TimeSlot" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "ownerId" TEXT NOT NULL,
-      "date" TEXT NOT NULL,
-      "hour" INTEGER NOT NULL,
-      "kind" TEXT NOT NULL DEFAULT 'normal',
-      "note" TEXT NOT NULL DEFAULT '',
-      "planTaskId" TEXT,
-      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      "updatedAt" DATETIME NOT NULL
-    )`,
-    `CREATE INDEX IF NOT EXISTS "TimeSlot_ownerId_date_idx" ON "TimeSlot"("ownerId", "date")`,
-    `CREATE UNIQUE INDEX IF NOT EXISTS "TimeSlot_ownerId_date_hour_key" ON "TimeSlot"("ownerId", "date", "hour")`,
-    `CREATE TABLE IF NOT EXISTS "TimeSlotTask" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "slotId" TEXT NOT NULL,
-      "taskId" TEXT NOT NULL,
-      "type" TEXT NOT NULL DEFAULT 'work',
-      CONSTRAINT "TimeSlotTask_slotId_fkey" FOREIGN KEY ("slotId") REFERENCES "TimeSlot" ("id") ON DELETE CASCADE ON UPDATE CASCADE
-    )`,
-    `CREATE INDEX IF NOT EXISTS "TimeSlotTask_taskId_idx" ON "TimeSlotTask"("taskId")`,
-    `CREATE UNIQUE INDEX IF NOT EXISTS "TimeSlotTask_slotId_taskId_key" ON "TimeSlotTask"("slotId", "taskId")`,
-    `ALTER TABLE "Document" ADD COLUMN "reportPending" BOOLEAN NOT NULL DEFAULT false`
-  ]}
-];
 type Table={name:string;columns:string[]};
+/** 规范化表结构签名：忽略 sqlite_master.sql 的书写格式差异（ALTER TABLE/迁移建表的文本与 schemaSQL 不同），只比较列、索引、外键。 */
+function schemaShape(db:DatabaseSync){
+ const tables=(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[]).map(t=>t.name).sort();
+ return tables.map(name=>{
+  const columns=(db.prepare(`PRAGMA table_info("${name}")`).all() as {name:string;type:string;notnull:number;dflt_value:string|null;pk:number}[]).map(c=>`${c.name}:${c.type}:${c.notnull}:${c.dflt_value??''}:${c.pk}`);
+  const indexes=(db.prepare(`PRAGMA index_list("${name}")`).all() as {name:string;unique:number;origin:string;partial:number}[]).map(idx=>{
+   const cols=(db.prepare(`PRAGMA index_info("${idx.name}")`).all() as {name:string|null}[]).map(c=>c.name??'').join(',');
+   return `${idx.unique}:${idx.origin}:${idx.partial}:${cols}`;
+  }).sort();
+  const foreignKeys=(db.prepare(`PRAGMA foreign_key_list("${name}")`).all() as {from:string;table:string;to:string;on_delete:string;on_update:string}[]).map(fk=>`${fk.from}->${fk.table}.${fk.to}:${fk.on_delete}:${fk.on_update}`).sort();
+  return {name,columns,indexes,foreignKeys};
+ });
+}
 export type BackupStatus={path:string;backupDirectory:string;lastBackup:string|null;error:string|null;unencrypted:true;sharingPaused:boolean};
 export class LocalWorkspace {
  readonly path:string;connection!:DatabaseSync;client!:PrismaClient;ownerId='';
@@ -59,12 +44,15 @@ export class LocalWorkspace {
   // Keep native LIKE's matching algorithm, with Unicode-aware case conversion.
   db.function('lower',{deterministic:true},value=>value==null?null:String(value).toLowerCase());
   const version=Number(db.prepare('PRAGMA user_version').get()?.user_version);
-  if(version>SCHEMA_VERSION)throw new Error('此空间由更新版本创建，请升级应用后打开');
   if(!version){db.exec('BEGIN IMMEDIATE');try{db.exec(schemaSQL);db.exec(`CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=${SCHEMA_VERSION};`);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
-  else if(version<SCHEMA_VERSION){
-   // 升级前先做一份完整备份；备份失败就不动数据。
-   await this.createBackup(true);
-   this.migrate(version);
+  else{
+   if(version<SCHEMA_VERSION){
+    // 升级前先做一份完整备份；备份失败就不动数据。
+    this.backupDirectory=this.meta('backupDirectory')??this.backupDirectory;
+    this.lastBackup=this.meta('lastBackup');this.lastRevision=Number(this.meta('backupRevision')??-1);
+    try{await this.createBackup(true);}catch(e){throw new Error(`本地数据升级前的备份失败，未改动数据：${(e as Error).message}`);}
+   }
+   try{migrate(db);}catch(e){if(version<SCHEMA_VERSION)throw new Error(`本地空间升级失败（升级前备份已保存在 ${this.backupDirectory}）：${(e as Error).message}`);throw e;}
   }
   this.tables=(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[]).filter(t=>!excluded.has(t.name)).map(t=>({name:t.name,columns:(db.prepare(`PRAGMA table_info("${t.name}")`).all() as {name:string}[]).map(c=>c.name)}));
   this.client=new PrismaClient({adapter:new NodeSQLite(db,v=>this.encode(v),v=>this.decode(v))});
@@ -89,24 +77,6 @@ export class LocalWorkspace {
  }
  meta(key:string){return (this.connection.prepare('SELECT value FROM WorkspaceMeta WHERE key=?').get(key) as {value:string}|undefined)?.value??null;}
  setMeta(key:string,value:string){this.connection.prepare('INSERT INTO WorkspaceMeta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);}
- /** 顺序执行结构迁移；单条语句只在“已存在”时忽略，其余错误整体回滚。 */
- private migrate(from:number){
-  const steps=migrations.filter(step=>step.version>from).sort((a,b)=>a.version-b.version);
-  if(!steps.length){this.connection.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);return;}
-  this.connection.exec('BEGIN IMMEDIATE');
-  try{
-   for(const step of steps)for(const statement of step.statements){
-    try{this.connection.exec(statement);}catch(error){
-     if(!/duplicate column name|already exists/i.test(String((error as Error).message)))throw error;
-    }
-   }
-   this.connection.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
-   this.connection.exec('COMMIT');
-  }catch(error){
-   this.connection.exec('ROLLBACK');
-   throw new Error(`本地数据升级失败，已保留升级前备份：${(error as Error).message}`);
-  }
- }
  serial<T>(fn:()=>Promise<T>):Promise<T>{const next=this.chain.catch(()=>{}).then(fn);this.chain=next;return next;}
  private encode(value:string){return value.replaceAll('a-escape:','a-escape:e').replaceAll('a-asset:','a-escape:a').replace(assetPattern,source=>{const [header,data]=source.split(',');const bytes=Buffer.from(data,'base64');const id=hash(bytes);this.connection.prepare('INSERT OR IGNORE INTO Asset(hash,mime,bytes) VALUES(?,?,?)').run(id,header.slice(5,-7),bytes);return `a-asset:${id}`;});}
  private decode(value:string){return value.replace(tokenPattern,(_all,id:string)=>{const asset=this.connection.prepare('SELECT mime,bytes FROM Asset WHERE hash=?').get(id) as {mime:string;bytes:Uint8Array}|undefined;if(!asset)throw new Error('原始附件缺失，请从备份恢复');return `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString('base64')}`;}).replace(/a-escape:([ea])/g,(_m,kind:string)=>kind==='e'?'a-escape:':'a-asset:');}
@@ -129,7 +99,7 @@ export class LocalWorkspace {
    const data=await withDatabase(this.client as unknown as CloudClient,()=>route.handler({ownerId:this.ownerId,params,query:method==='GET'?Object.fromEntries(Object.entries(rest).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])):{},body:method==='GET'?undefined:rest}));
    if(operation==='permanentlyDeleteNode')for(const id of (data as {deletedIds:string[]}).deletedIds)db.prepare('DELETE FROM Draft WHERE id=?').run(id);
    const changed=Number(db.prepare('SELECT total_changes() n').get()?.n)>before;
-   if(changed){this.references();this.collectAssets();this.setMeta('revision',String(this.revision()+1));if(!['savePreference','settings','comment','editComment','deleteComment'].includes(operation))this.setMeta('shareRevision',String(this.sharingRevision()+1));}
+   if(changed){this.references();this.collectAssets();this.setMeta('revision',String(this.revision()+1));if(!['savePreference','settings','comment','editComment','deleteComment','upsertTimeSlot','bulkTimeSlots','deleteTimeSlot','ensureReports','markReportRead'].includes(operation))this.setMeta('shareRevision',String(this.sharingRevision()+1));}
    db.exec('COMMIT');return JSON.parse(JSON.stringify(route.envelope?{data}:data));
   }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
  }
@@ -169,19 +139,18 @@ export class LocalWorkspace {
   const temp=join(this.directory,`restore-${randomUUID()}.sqlite`);let candidate:DatabaseSync|undefined;
   try{
    const header=Buffer.alloc(16);const {open}=await import('node:fs/promises');const handle=await open(source,'r');try{await handle.read(header,0,16,0);}finally{await handle.close();}
-   if(header.toString()==='SQLite format 3\0'){const input=new DatabaseSync(source,{readOnly:true});try{await backup(input,temp);}finally{input.close();}candidate=new DatabaseSync(temp);}
+   if(header.toString()==='SQLite format 3\0'){const input=new DatabaseSync(source,{readOnly:true});try{await backup(input,temp);}finally{input.close();}candidate=new DatabaseSync(temp);migrate(candidate);}
    else{
     if(size>256*1024*1024)throw new Error('JSON 超过 256 MiB，请使用 SQLite 备份恢复');
     const raw=JSON.parse(await readFile(source,'utf8')) as {format:string;version:number;spaceId:string;exportedAt:string;checksum:string;tables:Record<string,Record<string,unknown>[]>};const {checksum,...data}=raw;
     if(raw.format!=='A-workspace'||raw.version!==1||checksum!==hash(JSON.stringify(data)))throw new Error('导出包格式或校验值不正确');
-    candidate=new DatabaseSync(temp);candidate.exec(schemaSQL);candidate.exec('CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=1;PRAGMA foreign_keys=OFF;BEGIN;');
+    candidate=new DatabaseSync(temp);candidate.exec(schemaSQL);candidate.exec('CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version='+SCHEMA_VERSION+';PRAGMA foreign_keys=OFF;BEGIN;');
     for(const [name,rows] of Object.entries(raw.tables)){const table=this.tables.find(t=>t.name===name);if(!table||['WorkspaceMeta','AssetReference'].includes(name)||!Array.isArray(rows))throw new Error('导出包包含未知数据表');for(const row of rows){const keys=Object.keys(row);if(keys.some(k=>!table.columns.includes(k)))throw new Error('导出包包含未知字段');const values=keys.map(k=>{const v=row[k];if(v&&typeof v==='object'&&'$bytes'in v)return Buffer.from(String(v.$bytes),'base64');if(v!==null&&typeof v!=='string'&&typeof v!=='number')throw new Error('字段格式不正确');return v;});candidate.prepare(`INSERT INTO "${name}" (${keys.map(k=>`"${k}"`).join(',')}) VALUES(${keys.map(()=>'?').join(',')})`).run(...values);}}
     candidate.exec('COMMIT;PRAGMA foreign_keys=ON;');candidate.prepare('INSERT INTO WorkspaceMeta VALUES(?,?)').run('spaceId',raw.spaceId);
    }
-   if(candidate.prepare('PRAGMA user_version').get()?.user_version!==1||candidate.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||candidate.prepare('PRAGMA foreign_key_check').all().length)throw new Error('空间版本或完整性校验失败');
+   if(candidate.prepare('PRAGMA user_version').get()?.user_version!==SCHEMA_VERSION||candidate.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||candidate.prepare('PRAGMA foreign_key_check').all().length)throw new Error('空间版本或完整性校验失败');
    if(candidate.prepare("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").all().length)throw new Error('备份包含不允许的数据库脚本');
-   const structure="SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','index') ORDER BY type,name";
-   if(JSON.stringify(candidate.prepare(structure).all())!==JSON.stringify(this.connection.prepare(structure).all()))throw new Error('数据库结构与本版本不兼容');
+   if(JSON.stringify(schemaShape(candidate))!==JSON.stringify(schemaShape(this.connection)))throw new Error('数据库结构与本版本不兼容');
    for(const table of this.tables)candidate.prepare(`SELECT ${table.columns.map(c=>`"${c}"`).join(',')} FROM "${table.name}" LIMIT 0`).all();
    for(const asset of candidate.prepare('SELECT * FROM Asset').all() as {hash:string;mime:string;bytes:Uint8Array}[])if(hash(asset.bytes)!==asset.hash)throw new Error('附件内容校验失败');
    for(const table of this.tables.filter(t=>!['Asset','AssetReference','WorkspaceMeta'].includes(t.name)))for(const row of candidate.prepare(`SELECT * FROM "${table.name}"`).all())for(const value of Object.values(row))if(typeof value==='string')for(const m of value.matchAll(tokenPattern))if(!candidate.prepare('SELECT hash FROM Asset WHERE hash=?').get(m[1]))throw new Error('原始附件缺失');
@@ -197,10 +166,10 @@ export class LocalWorkspace {
  }
  async projection(){
   const tasks:TaskDTO[]=[];let cursor:string|undefined;do{const page=await this.request('records',{limit:200,fullReflection:true,cursor}) as {data:TaskDTO[];meta:{nextCursor:string|null}};tasks.push(...page.data);cursor=page.meta.nextCursor??undefined;}while(cursor);
-  const fields=(await this.request('fields') as {data:FieldDTO[]}).data;
+  const fields=(await this.request('fields') as {data:FieldDTO[]}).data.map(({id,name,type,options})=>({id,name,type,options}));
   // Projection only: no document bodies, private comments, filesystem paths or credentials.
   const labels=new Map((await this.client.node.findMany({select:{id:true,title:true}})).map(n=>[n.id,n.title]));
-  return {workspaceId:this.ownerId,revision:this.sharingRevision(),tasks:tasks.map(t=>{const {dailyDocumentId:_d,linkedDocumentId:_l,calendarOverride:_c,recordsOverride:_r,...value}=t;const values=Object.fromEntries(fields.filter(f=>Object.hasOwn(t.customValues,f.id)).map(f=>[f.id,t.customValues[f.id]]));for(const field of fields)if(field.type==='relation'&&Object.hasOwn(values,field.id))values[field.id]=typeof values[field.id]==='string'?labels.get(values[field.id] as string)??null:null;return {...value,customValues:values};}),fields};
+  return {workspaceId:this.ownerId,revision:this.sharingRevision(),tasks:tasks.map(t=>{const {dailyDocumentId:_d,linkedDocumentId:_l,calendarOverride:_c,recordsOverride:_r,commentCount:_cc,...value}=t as TaskDTO&{commentCount?:number};const values=Object.fromEntries(fields.filter(f=>Object.hasOwn(t.customValues,f.id)).map(f=>[f.id,t.customValues[f.id]]));for(const field of fields)if(field.type==='relation'&&Object.hasOwn(values,field.id))values[field.id]=typeof values[field.id]==='string'?labels.get(values[field.id] as string)??null:null;return {...value,customValues:values};}),fields};
  }
  async close(){await this.client?.$disconnect();this.connection?.close();}
 }
