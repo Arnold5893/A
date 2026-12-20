@@ -4,6 +4,7 @@ import { fail, json, ownedNode } from './common.js';
 import { syncReferences } from './documents.js';
 import { ownedTask } from './scope.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 const nodeText=(n:EditorNode):string=>n.text??n.content?.map(nodeText).join('')??'';
 export async function convertGroup(ownerId:string,documentId:string,index:number,expectedVersion:number,mode:'record'|'plain',path?:number[]){
  return transact(ownerId,async tx=>{
@@ -24,6 +25,6 @@ export async function convertGroup(ownerId:string,documentId:string,index:number
    const contextKey=`document-habit-exclusions:${documentId}`;const prior=await tx.viewPreference.findUnique({where:{ownerId_contextKey:{ownerId,contextKey}}});const ids=new Set((prior?.settings as {taskIds?:string[]}|undefined)?.taskIds??[]);for(const item of selected.content??[])ids.add(String(item.attrs?.taskId));await tx.viewPreference.upsert({where:{ownerId_contextKey:{ownerId,contextKey}},create:{ownerId,contextKey,settings:{taskIds:[...ids]}},update:{settings:{taskIds:[...ids]}}});
   }
   if(mode==='plain')await tx.task.updateMany({where:{ownerId,dailyDocumentId:documentId,id:{in:(selected.content??[]).map(n=>String(n.attrs?.taskId))}},data:{dailyDocumentId:null}});
-  container.content![blockIndex]=replacement;await syncReferences(tx,ownerId,documentId,content);return tx.document.update({where:{nodeId:documentId},data:{content:json(content),version:{increment:1}}});
+  container.content![blockIndex]=replacement;await syncReferences(tx,ownerId,documentId,content);return tx.document.update({where:{nodeId:documentId},data:{content:json(withoutMarkdownSource(content)),version:{increment:1}}});
  });
 }

@@ -2,6 +2,7 @@ import { transact } from '../db/index.js';
 import { activeNodeIds, fail, ownedNode, walk } from './common.js';
 import { syncReferences } from './documents.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 
 /** 回收站里的记录：删除记录只做软删，文件层面看不到它，必须单独列出来。 */
 export interface TrashedTask { id: string; title: string; recordDate: string | null; deletedAt: string; documentTitle: string | null; documentInTrash: boolean }
@@ -44,7 +45,7 @@ export async function permanentlyDeleteTask(ownerId: string, id: string) {
       walk(content, node => { if (node.type === 'taskReference' && String(node.attrs?.taskId) === id) node.type = '__removed'; });
       const strip = (node: EditorNode) => { if (node.content) node.content = node.content.filter(child => child.type !== '__removed'); node.content?.forEach(strip); };
       strip(content);
-      await syncReferences(tx, ownerId, link.documentId, content);
+      await syncReferences(tx, ownerId, link.documentId, withoutMarkdownSource(content));
       await tx.document.update({ where: { nodeId: link.documentId }, data: { version: { increment: 1 } } });
     }
     await tx.documentTask.deleteMany({ where: { taskId: id } });

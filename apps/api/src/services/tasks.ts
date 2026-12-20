@@ -10,13 +10,14 @@ import { parseDurationInput } from '../../../../packages/records/duration.js';
 import { syncPlanMembership } from './connections.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { syncReferences } from './documents.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 export const createTaskInput = z.object({ id: z.string().uuid().optional(), title: z.string().max(10000).transform(value=>value.trim()?value:''), recordDate: recordDate.nullable().optional(), scheduledStart:z.iso.datetime().optional(),scheduledEnd:z.iso.datetime().optional(),directCalendar: z.boolean().optional(), directRecords: z.boolean().optional(), documentId: z.string().uuid().optional(), groupId: z.string().uuid().optional(), nodeId: z.string().uuid().optional(), afterTaskId: z.string().uuid().optional(), expectedDocumentVersion: z.number().int().optional() }).strict().refine(input=>!!input.title.trim()||(input.directRecords===true&&!input.documentId&&!input.groupId),{message:'请输入事项标题',path:['title']});
 export async function insertReference(tx: Tx, ownerId: string, documentId: string, groupId: string, taskId: string, nodeId: string = randomUUID(), afterTaskId?: string) {
   const doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId } }); const content = structuredClone(doc.content) as unknown as EditorNode;
   let found = false; walk(content, n => { if (n.type === 'recordGroup' && n.attrs?.groupId === groupId) { n.content ??= []; if (!n.content.some(c => c.attrs?.taskId === taskId)){const index=afterTaskId?n.content.findIndex(c=>c.attrs?.taskId===afterTaskId):-1;n.content.splice(index>=0?index+1:n.content.length,0,{ type: 'taskReference', attrs: { nodeId, taskId } });} found = true; } });
   if (!found) fail('NO_GROUP', '请先插入并保存参与记录的待办组');
-  await syncReferences(tx, ownerId, documentId, content);
-  await tx.document.update({ where: { nodeId: documentId }, data: { content: json(content), version: { increment: 1 } } });
+  await syncReferences(tx, ownerId, documentId, withoutMarkdownSource(content));
+  await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
 }
 export async function createTask(ownerId: string, raw: unknown) {
   const input = createTaskInput.parse(raw);

@@ -1,13 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { EditorSelection, EditorState, StateEffect, StateField, Annotation, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, StateField, Annotation, Transaction, type Extension } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, keymap, drawSelection, type DecorationSet } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import type { MarkdownExtension, DelimiterType } from '@lezer/markdown';
+import { HighlightSyntax } from './markdown-syntax';
+import { planInlineFormat, toggleTableCellMark } from './inline-format-plan';
+import { insertEmptyInlineMark, type InlineMarkType } from './inline-commands';
+import { addQuotePrefix, clearBlockPrefix, linePrefixChange, parseLinePrefix, removeQuotePrefix, toggleHeadingPrefix, toggleListPrefix, type ListKind } from './line-prefix';
 import { readImages } from './DocumentImage';
 import { registerSearchView } from './document-search';
-import { imageMarkdown, parseImageText } from '../../../../../../packages/editor/project.js';
+import { imageMarkdown, parseImageText, planTaskSourceLine } from '../../../../../../packages/editor/project.js';
 import { IMAGE_MAX_WIDTH, IMAGE_MIN_WIDTH } from '../../../../../../packages/contracts/images.js';
 import '../../editor-text.css';
 
@@ -48,6 +51,7 @@ export interface TextContextInfo {
   surface: 'document' | 'table-cell';
   inCodeBlock: boolean;
   inCalloutHeader: boolean;
+  insertBlocked: boolean;
 }
 
 export type TableAction = 'row-above' | 'row-below' | 'row-delete' | 'col-left' | 'col-right' | 'col-delete' | 'align-left' | 'align-center' | 'align-right' | 'delete-table';
@@ -68,6 +72,10 @@ export interface TextEditorApi {
   selectAll: () => void;
   getContext: () => TextContextInfo;
   anchorTasks: (tasks: { taskId: string; title: string }[]) => void;
+  getPlanTaskTitles: () => { taskId: string; title: string }[];
+  reconcilePlanTaskTitles: (titles: Map<string, string>) => void;
+  hasPendingPlanDraft: () => boolean;
+  isComposing: () => boolean;
   setCursorAtPoint: (x: number, y: number, target?: Node | null) => void;
   deleteCurrentLine: () => void;
   tableAction: (from: number, action: TableAction, row: number, col: number) => void;
@@ -90,21 +98,6 @@ interface Runtime {
 }
 
 const refreshEffect = StateEffect.define<null>();
-
-/** `==高亮==`：Obsidian 的高亮语义，允许两侧留空格。 */
-const HighlightDelim: DelimiterType = { resolve: 'Highlight', mark: 'HighlightMark' };
-const HighlightSyntax: MarkdownExtension = {
-  defineNodes: [{ name: 'Highlight' }, { name: 'HighlightMark' }],
-  parseInline: [{
-    name: 'Highlight',
-    parse(cx, next, pos) {
-      if (next !== 61 /* = */ || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61) return -1;
-      if (cx.char(pos - 1) === 61) return -1;
-      return cx.addDelimiter(HighlightDelim, pos, pos + 2, true, true);
-    },
-    after: 'Emphasis'
-  }]
-};
 
 const MARK_NODES: Record<string, string> = {
   StrongEmphasis: 'cm-md-strong',
@@ -1199,28 +1192,19 @@ class TableWidget extends WidgetType {
 
   wrapCellSelection(cell: HTMLElement, before: string, after: string, view: EditorView) {
     if (cell.dataset.editing !== '1') return;
+    const type = inlineTypeForMarkers(before, after);
+    if (!type) return;
     const offsets = cellSelectionOffsets(cell);
     if (!offsets) return;
     const full = cell.textContent ?? '';
-    const { from, to } = offsets;
-    const pre = full.slice(Math.max(0, from - before.length), from);
-    const post = full.slice(to, Math.min(full.length, to + after.length));
-    let next: string;
-    let start: number;
-    let end: number;
-    if (pre === before && post === after) {
-      next = full.slice(0, from - before.length) + full.slice(from, to) + full.slice(to + after.length);
-      start = from - before.length;
-      end = to - before.length;
-    } else {
-      next = full.slice(0, from) + before + full.slice(from, to) + after + full.slice(to);
-      start = from + before.length;
-      end = to + before.length;
-    }
-    cell.textContent = next;
+    const result = offsets.from === offsets.to
+      ? insertEmptyInlineMark(full, offsets.from, type)
+      : toggleTableCellMark(full, offsets.from, offsets.to, type);
+    if (!result) return;
+    cell.textContent = result.source;
     this.commitCell(cell, view);
     if (document.activeElement !== cell) cell.focus({ preventScroll: true });
-    placeCellSelection(cell, start, end);
+    placeCellSelection(cell, result.from, result.to);
   }
 
   eq(other: TableWidget) {
@@ -2493,6 +2477,13 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
           addMark(nFrom, nTo, MARK_NODES[name]);
           return undefined;
         }
+        if (name === 'Escape') {
+          if (overlaps(handled, nFrom, nTo)) return false;
+          // 反斜杠只是字面转义的语法标记：非活动行收起，光标所在行按源码方式露出。
+          if (active.has(doc.lineAt(nFrom).number)) addMark(nFrom, nFrom + 1, 'cm-md-mark');
+          else addReplace(nFrom, nFrom + 1, hiddenMark);
+          return false;
+        }
         if (HIDDEN_MARKS.has(name)) {
           if (overlaps(handled, nFrom, nTo)) return false;
           let end = nTo;
@@ -2501,13 +2492,8 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
           const last = doc.lineAt(end).number;
           const parent = node.node.parent;
           const inlineParent = parent && INLINE_MARK_PARENTS.has(parent.name) ? parent : null;
-          const alwaysHiddenInline = name === 'EmphasisMark' || name === 'StrikethroughMark' || name === 'HighlightMark' || name === 'CodeMark';
-          if (alwaysHiddenInline) {
-            // 合法闭合的行内格式只显示效果，不露出分隔符；未闭合的零散符号保持普通文本样式。
-            if (!inlineParent) return false;
-            if (end > nFrom) addReplace(nFrom, end, hiddenMark);
-            return false;
-          }
+          // 未闭合的零散标记不是 EmphasisMark/CodeMark，会自然作为普通文本保留；
+          // 已闭合格式的分隔符在光标进入对应内容时露出，离开后再收起（和 Obsidian Live Preview 一致）。
           let reveal = false;
           if (inlineParent) {
             reveal = state.selection.ranges.some(range => range.from <= inlineParent.to - 1 && range.to >= inlineParent.from + 1);
@@ -2692,76 +2678,146 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-function wrapSelectionIn(view: EditorView, before: string, after: string) {
-  const { from, to } = view.state.selection.main;
-  const doc = view.state.doc;
-  if (selectionTouchesStructuredBlock(doc, from, to)) return;
-  const selected = doc.sliceString(from, to);
-  const pre = doc.sliceString(Math.max(0, from - before.length), from);
-  const post = doc.sliceString(to, Math.min(doc.length, to + after.length));
-  if (pre === before && post === after) {
-    view.dispatch({
-      changes: [{ from: from - before.length, to: from }, { from: to, to: to + after.length }],
-      selection: { anchor: from - before.length, head: to - before.length }
-    });
-    view.focus();
-    return;
-  }
-  if (selected) {
-    view.dispatch({
-      changes: [{ from, insert: before }, { from: to, insert: after }],
-      selection: { anchor: from + before.length, head: to + before.length }
-    });
-  } else {
-    view.dispatch({ changes: { from, insert: before + after }, selection: { anchor: from + before.length } });
-  }
+function inlineTypeForMarkers(before: string, after: string): InlineMarkType | null {
+  if (before !== after) return null;
+  if (before === '**') return 'bold';
+  if (before === '*') return 'italic';
+  if (before === '~~') return 'strike';
+  if (before === '==') return 'highlight';
+  if (before === '`') return 'code';
+  return null;
+}
+
+/** 没有选区时在光标处插入一对标记，光标停在中间；只在光标不落进已有语法结构时执行。 */
+function insertEmptyInlineFormat(view: EditorView, type: InlineMarkType): boolean {
+  const selection = view.state.selection.main;
+  const line = view.state.doc.lineAt(selection.from);
+  const prefix = parseLinePrefix(line.text);
+  const offset = selection.from - line.from;
+  if (offset < prefix.contentStart) return false;
+  if (line.text.trimStart().startsWith('|')) return false;
+  const content = line.text.slice(prefix.contentStart);
+  const local = offset - prefix.contentStart;
+  const inserted = insertEmptyInlineMark(content, local, type);
+  if (!inserted) return false;
+  const insertedLength = inserted.source.length - content.length;
+  view.dispatch({
+    changes: { from: selection.from, insert: inserted.source.slice(local, local + insertedLength) },
+    selection: { anchor: selection.from + insertedLength / 2 },
+    userEvent: 'input.format',
+    scrollIntoView: true,
+  });
   view.focus();
+  return true;
+}
+
+/** 语义化的行内格式命令：解析选区内的行内内容、切换样式、再重新输出并验证。 */
+function applyInlineFormat(view: EditorView, type: InlineMarkType): boolean {
+  const selection = view.state.selection.main;
+  if (selectionTouchesStructuredBlock(view.state.doc, selection.from, selection.to)) return false;
+  if (selection.empty) return insertEmptyInlineFormat(view, type);
+  const plan = planInlineFormat(view.state, type);
+  if (!plan) return false;
+  view.dispatch({
+    changes: plan.changes,
+    selection: { anchor: plan.selection.anchor, head: plan.selection.head },
+    userEvent: 'input.format',
+    scrollIntoView: true,
+  });
+  view.focus();
+  return true;
+}
+
+/** 在引用/callout 中粘贴多行纯文本时，给后续行补上同一引用前缀。 */
+function quotePrefixOf(text: string): string {
+  return /^([ \t]*(?:>[ \t]?)+)/.exec(text)?.[1] ?? '';
+}
+
+function quoteAwarePaste(view: EditorView, text: string): boolean {
+  const selection = view.state.selection.main;
+  const startLine = view.state.doc.lineAt(selection.from);
+  const endLine = view.state.doc.lineAt(selection.to);
+  if (startLine.number !== endLine.number) return false;
+  if (inCodeBlockAt(view.state.doc, selection.from) || planBlockAt(view.state.doc, selection.from)) return false;
+  // callout 标题行属于标注语法本身，不应被当作文本继续加引用前缀。
+  if (/^([ \t]*>)[ \t]?\[![^\]]+\]/.test(startLine.text)) return false;
+  const prefix = quotePrefixOf(startLine.text);
+  if (!prefix || selection.from < startLine.from + prefix.length) return false;
+  const lines = text.split('\n');
+  for (let index = 1; index < lines.length; index++) {
+    if (!/^[ \t]*>/.test(lines[index])) lines[index] = prefix + lines[index];
+  }
+  const insert = lines.join('\n');
+  view.dispatch({
+    changes: { from: selection.from, to: selection.to, insert },
+    selection: { anchor: selection.from + insert.length },
+    userEvent: 'input.paste',
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+function replaceSelectedLinesIn(view: EditorView, transform: (text: string, lineNumber: number, ordinal: number) => string | null, countOrdinals = false): boolean {
+  const { state } = view;
+  const main = state.selection.main;
+  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return false;
+  const first = state.doc.lineAt(main.from).number;
+  const last = state.doc.lineAt(main.to).number;
+  const changes: { from: number; to: number; insert: string }[] = [];
+  let ordinal = 1;
+  for (let n = first; n <= last; n++) {
+    const line = state.doc.line(n);
+    if (!line.text.trim()) continue;
+    const next = transform(line.text, n, ordinal);
+    if (next === null || next === line.text) continue;
+    const change = linePrefixChange(line.text, next);
+    if (!change) continue;
+    changes.push({ from: line.from + change.from, to: line.from + change.to, insert: change.insert });
+    if (countOrdinals) ordinal++;
+  }
+  if (!changes.length) return false;
+  view.dispatch({ changes });
+  view.focus();
+  return true;
+}
+
+function toggleQuoteIn(view: EditorView): boolean {
+  const { state } = view;
+  const main = state.selection.main;
+  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return false;
+  const first = state.doc.lineAt(main.from).number;
+  const last = state.doc.lineAt(main.to).number;
+  const lines: string[] = [];
+  for (let n = first; n <= last; n++) {
+    const text = state.doc.line(n).text;
+    if (text.trim()) lines.push(text);
+  }
+  if (!lines.length) return false;
+  const remove = lines.every(text => parseLinePrefix(text).quoted);
+  return replaceSelectedLinesIn(view, text => remove ? removeQuotePrefix(text) : addQuotePrefix(text));
 }
 
 function toggleLinePrefixIn(view: EditorView, prefix: string) {
-  const { state } = view;
-  const main = state.selection.main;
-  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return;
-  const first = state.doc.lineAt(main.from).number;
-  const last = state.doc.lineAt(main.to).number;
-  const changes: { from: number; to: number; insert: string }[] = [];
-  for (let n = first; n <= last; n++) {
-    const line = state.doc.line(n);
-    const familyMatch = /^([ \t]*)(#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,9}[.)]\s+)?/.exec(line.text)!;
-    const existing = familyMatch[2] ?? '';
-    let same = false;
-    if (prefix.startsWith('#')) same = existing.startsWith('#');
-    else if (prefix === '> ') same = existing.startsWith('>');
-    else if (prefix.startsWith('- [')) same = /^[-*+]\s+\[/.test(existing);
-    else if (prefix === '- ') same = /^[-*+]\s/.test(existing) && !/^[-*+]\s+\[/.test(existing);
-    else if (/^\d/.test(prefix)) same = /^\d/.test(existing);
-    let insert: string;
-    if (same) {
-      const changingLevel = prefix.startsWith('#') && existing.trimEnd() !== prefix.trim();
-      insert = familyMatch[1] + (changingLevel ? prefix : '');
-    } else {
-      insert = familyMatch[1] + prefix;
-    }
-    changes.push({ from: line.from, to: line.from + existing.length, insert });
+  if (prefix === '> ') { toggleQuoteIn(view); return; }
+  const heading = /^(#{1,6})\s+$/.exec(prefix);
+  if (heading) {
+    replaceSelectedLinesIn(view, text => toggleHeadingPrefix(text, heading[1].length));
+    return;
   }
-  view.dispatch({ changes });
-  view.focus();
+  let kind: ListKind | null = null;
+  if (prefix.startsWith('- [')) kind = 'task';
+  else if (/^\d/.test(prefix)) kind = 'ordered';
+  else if (prefix === '- ' || prefix === '* ' || prefix === '+ ') kind = 'bullet';
+  if (!kind) return;
+  const ordered = kind === 'ordered';
+  replaceSelectedLinesIn(view, (text, _lineNumber, ordinal) => {
+    if (!ordered) return toggleListPrefix(text, kind!);
+    return toggleListPrefix(text, kind, ordinal);
+  }, ordered);
 }
 
 function clearLineFormatIn(view: EditorView) {
-  const { state } = view;
-  const main = state.selection.main;
-  if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return;
-  const first = state.doc.lineAt(main.from).number;
-  const last = state.doc.lineAt(main.to).number;
-  const changes: { from: number; to: number; insert: string }[] = [];
-  for (let n = first; n <= last; n++) {
-    const line = state.doc.line(n);
-    const match = /^([ \t]*)(#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,9}[.)]\s+)?/.exec(line.text)!;
-    if (match[2]) changes.push({ from: line.from, to: line.from + match[2].length, insert: match[1] });
-  }
-  if (changes.length) view.dispatch({ changes });
-  view.focus();
+  replaceSelectedLinesIn(view, text => clearBlockPrefix(text));
 }
 
 function toggleCodeBlockIn(view: EditorView) {
@@ -2899,13 +2955,29 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         { key: 'Enter', run: continueList },
         { key: 'Backspace', run: view => deleteEmptyPlanTask(view, current) },
         { key: 'Delete', run: view => deleteEmptyPlanTask(view, current) },
-        { key: 'Mod-b', run: view => { wrapSelectionIn(view, '**', '**'); return true; } },
-        { key: 'Mod-i', run: view => { wrapSelectionIn(view, '*', '*'); return true; } },
+        { key: 'Mod-b', run: view => applyInlineFormat(view, 'bold') },
+        { key: 'Mod-i', run: view => applyInlineFormat(view, 'italic') },
+        { key: 'Mod-Shift-h', run: view => applyInlineFormat(view, 'highlight') },
         { key: 'Mod-s', preventDefault: true, run: () => { save.current?.(); return true; } },
         ...defaultKeymap, ...historyKeymap, indentWithTab
       ]),
       EditorView.updateListener.of(update => { if (update.docChanged && !current.silent) change.current(update.state.doc.toString()); }),
       EditorView.domEventHandlers({
+        mousedown(event, view) {
+          if (event.button !== 0 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+          const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.cm-line') : null;
+          if (!target || (target.textContent ?? '').trim() !== '') return false;
+          try {
+            // 空白行（尤其是表格部件前后的空白行）用坐标反查会落到相邻表格并被自动挪到表尾；
+            // 空行本身没有内容，直接用 DOM 行节点定位。
+            const pos = view.posAtDOM(target, 0);
+            if (typeof pos !== 'number') return false;
+            event.preventDefault();
+            view.dispatch({ selection: { anchor: pos } });
+            view.focus();
+            return true;
+          } catch { return false; }
+        },
         click(event, view) {
           if (!(event.metaKey || event.ctrlKey)) return false;
           const target = event.target;
@@ -2930,10 +3002,17 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         },
         paste(event, view) {
           const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
-          if (!files.length) return false;
-          event.preventDefault();
-          void insertImagesInto(view, files, view.state.selection.main.from, current);
-          return true;
+          if (files.length) {
+            event.preventDefault();
+            void insertImagesInto(view, files, view.state.selection.main.from, current);
+            return true;
+          }
+          const text = event.clipboardData?.getData('text/plain') ?? '';
+          if (text.includes('\n') || text.includes('\r')) {
+            const normalized = text.replace(/\r\n?/g, '\n');
+            if (quoteAwarePaste(view, normalized)) { event.preventDefault(); return true; }
+          }
+          return false;
         },
         drop(event, view) {
           const files = Array.from(event.dataTransfer?.files ?? []).filter(file => file.type.startsWith('image/'));
@@ -2979,18 +3058,43 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         const main = view.state.selection.main;
         if (selectionTouchesStructuredBlock(doc, main.from, main.to)) return;
         const line = doc.lineAt(main.from);
+        // 块级语法不能直接插进引用、列表项或标题里，否则裸片段会把原有块截断。
+        // 这些位置应该由对应块的命令处理，而不是把新块从中间的块里撕出来。
+        if (/^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t]+|#{1,6}[ \t]+)/.test(line.text)) return;
         const offset = caretOffset ?? snippet.length;
-        // 表格必须和相邻表格/段落之间留一个空行，否则新表格会并进上一张表的源码里。
-        const tableSnippet = /^\s*\|/.test(snippet);
-        if (line.text.trim() === '') {
-          const previous = line.number > 1 ? doc.line(line.number - 1) : null;
-          const lead = tableSnippet && previous && previous.text.trim() !== '' ? '\n' : '';
-          view.dispatch({ changes: { from: line.from, to: line.to, insert: lead + snippet }, selection: { anchor: line.from + lead.length + offset }, scrollIntoView: true, annotations: tableFocus.of(true) });
+        const from = main.from;
+        const to = main.to;
+        const before = doc.sliceString(0, from);
+        const after = doc.sliceString(to);
+        const startsAtLineStart = from === 0 || before.endsWith('\n');
+        const endsAtLineEnd = to === doc.length || after.startsWith('\n');
+        let prefix = '';
+        let suffix = '';
+        if (startsAtLineStart) {
+          if (from > 0) {
+            const previous = doc.lineAt(from - 1);
+            if (previous.text.trim() !== '') prefix = '\n';
+          }
         } else {
-          const lead = tableSnippet ? '\n\n' : '\n';
-          const insert = lead + snippet;
-          view.dispatch({ changes: { from: line.to, to: line.to, insert }, selection: { anchor: line.to + lead.length + offset }, scrollIntoView: true, annotations: tableFocus.of(true) });
+          // 在行中间插入块：先把原行拆开，再给块留出独立的前后空行。
+          prefix = '\n\n';
         }
+        if (endsAtLineEnd) {
+          if (to < doc.length) {
+            const next = doc.lineAt(to + 1);
+            if (next.text.trim() !== '') suffix = '\n';
+          }
+        } else {
+          suffix = '\n\n';
+        }
+        const insert = prefix + snippet + suffix;
+        view.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: from + prefix.length + offset },
+          scrollIntoView: true,
+          userEvent: 'input',
+          annotations: tableFocus.of(true),
+        });
         view.focus();
       },
       insertImages: async (files, position) => {
@@ -3001,7 +3105,10 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         const view = getView();
         const active = getActiveCell();
         if (active) active.table.wrapCellSelection(active.cell, before, after, view);
-        else wrapSelectionIn(view, before, after);
+        else {
+          const type = inlineTypeForMarkers(before, after);
+          if (type) applyInlineFormat(view, type);
+        }
       },
       toggleLinePrefix: prefix => { if (!getActiveCell()) toggleLinePrefixIn(getView(), prefix); },
       clearLineFormat: () => { if (!getActiveCell()) clearLineFormatIn(getView()); },
@@ -3053,7 +3160,8 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
             hasSelection: active.table.cellHasSelection(active.cell),
             surface: 'table-cell',
             inCodeBlock: false,
-            inCalloutHeader: false
+            inCalloutHeader: false,
+            insertBlocked: false
           };
         }
         const main = view.state.selection.main;
@@ -3076,11 +3184,42 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
           hasSelection: !main.empty,
           surface: 'document',
           inCodeBlock: inCodeBlockAt(view.state.doc, main.from),
-          inCalloutHeader: inCalloutHeaderAt(view.state.doc, main.from)
+          inCalloutHeader: inCalloutHeaderAt(view.state.doc, main.from),
+          insertBlocked: /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t]+|#{1,6}[ \t]+)/.test(line.text)
         };
       },
       tableAction: (from, action, row, col) => applyTableAction(getView(), from, action, row, col),
       anchorTasks: tasks => anchorTaskLines(getView(), tasks, current),
+      getPlanTaskTitles: () => {
+        const view = getView();
+        const refs: { taskId: string; title: string }[] = [];
+        for (const block of scanPlanBlocks(view.state.doc)) for (const line of block.inner) {
+          const parsed = planTaskSourceLine(line.text);
+          if (parsed) refs.push({ taskId: parsed.taskId, title: parsed.title });
+        }
+        return refs;
+      },
+      reconcilePlanTaskTitles: titles => {
+        const view = getView();
+        const changes: { from: number; to: number; insert: string }[] = [];
+        for (const block of scanPlanBlocks(view.state.doc)) for (const item of block.inner) {
+          const parsed = planTaskSourceLine(item.text);
+          if (!parsed) continue;
+          const title = titles.get(parsed.taskId);
+          if (title === undefined || title === parsed.title) continue;
+          changes.push({ from: item.from + parsed.titleStart, to: item.from + parsed.titleEnd, insert: title.replace(/\r?\n/g, '<br/>') });
+        }
+        if (!changes.length) return;
+        current.silent = true;
+        try {
+          view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+        } finally { current.silent = false; }
+      },
+      hasPendingPlanDraft: () => scanPlanBlocks(getView().state.doc).some(block => block.inner.some(line => line.text.trim() !== '' && !/\s+\^t=[\w-]+\s*$/.test(line.text))),
+      isComposing: () => {
+        const view = getView();
+        return !!view.composing || !!current.activeTable?.state.composing;
+      },
       newTaskAfter: taskId => newTaskAfterIn(getView(), taskId),
       togglePlanPresentation: groupId => {
         const view = getView();
@@ -3099,7 +3238,16 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
       setCursorAtPoint: (x, y, target) => {
         const view = getView();
         let pos = view.posAtCoords({ x, y });
-        if (pos === null && target instanceof Node) {
+        // 表格块部件旁的空白行是块布局的例外：坐标反查会落到下一张表的开头，
+        // 再被表格逻辑挪到表尾。右键在空白行时以 DOM 行节点为准，保证插入位置就是空行。
+        const targetElement = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+        const lineElement = targetElement?.closest<HTMLElement>('.cm-line');
+        if (lineElement && !(lineElement.textContent ?? '').trim()) {
+          try {
+            const domPos = view.posAtDOM(lineElement, 0);
+            if (typeof domPos === 'number') pos = domPos;
+          } catch { /* 使用坐标反查 */ }
+        } else if (pos === null && target instanceof Node) {
           try { pos = view.posAtDOM(target, 0); } catch { pos = null; }
         }
         if (pos === null) return;

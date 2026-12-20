@@ -50,15 +50,14 @@
 .text-editor-shell .cm-md-table-widget a{color:var(--theme-link,#3b6ea5);text-decoration:underline;text-underline-offset:2px}
 .text-editor-shell .cm-md-table-row-handles{grid-column:1;grid-row:2;position:relative;width:22px}
 .text-editor-shell .cm-md-table-col-handles{grid-column:2;grid-row:1;position:relative;height:22px}
-.text-editor-shell .cm-md-table-handle{position:absolute;display:flex;align-items:center;justify-content:center;margin:0;padding:0;border:0;border-radius:5px;background:transparent;color:var(--theme-faint,#b4b4b4);opacity:0;cursor:grab;transition:opacity .12s ease,background .12s ease,color .12s ease;z-index:2}
+.text-editor-shell .cm-md-table-handle{position:absolute;display:flex;align-items:center;justify-content:center;margin:0;padding:0;border:0;border-radius:5px;outline:0;box-shadow:none;background:transparent;color:var(--theme-faint,#b4b4b4);opacity:0;cursor:grab;transition:opacity .12s ease,background .12s ease,color .12s ease;z-index:2}
 .text-editor-shell .cm-md-table-row-handle{left:0;width:20px}
 .text-editor-shell .cm-md-table-col-handle{top:0;height:20px}
 .text-editor-shell .cm-md-table-grip{display:block;background:radial-gradient(circle,currentColor 1.1px,transparent 1.4px) 0 0/4px 4px}
 .text-editor-shell .cm-md-table-row-handle .cm-md-table-grip{width:8px;height:12px}
 .text-editor-shell .cm-md-table-col-handle .cm-md-table-grip{width:12px;height:8px}
-.text-editor-shell .cm-md-table-handle.is-hover,.text-editor-shell .cm-md-table-handle.is-selected,.text-editor-shell .cm-md-table-handle:focus-visible{opacity:1}
-.text-editor-shell .cm-md-table-handle.is-hover,.text-editor-shell .cm-md-table-handle:hover{color:var(--table-select)}
-.text-editor-shell .cm-md-table-handle.is-selected{color:var(--theme-muted,#8a8a8a);background:transparent}
+.text-editor-shell .cm-md-table-handle.is-hover,.text-editor-shell .cm-md-table-handle.is-selected,.text-editor-shell .cm-md-table-handle:focus-visible{opacity:1;outline:0;box-shadow:none}
+.text-editor-shell .cm-md-table-handle.is-hover,.text-editor-shell .cm-md-table-handle:hover,.text-editor-shell .cm-md-table-handle.is-selected{color:var(--theme-faint,#b4b4b4);background:transparent}
 .text-editor-shell .cm-md-table-handle:active{cursor:grabbing}
 .text-editor-shell .cm-md-table-widget-wrap.is-dragging .cm-md-table-handle{opacity:0}
 .text-editor-shell .cm-md-table-selection-box{position:absolute;display:none;z-index:5;pointer-events:none;box-sizing:border-box;border:2px solid var(--table-select);border-radius:6px;background:transparent}

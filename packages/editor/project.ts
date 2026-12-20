@@ -1,4 +1,5 @@
 import type { EditorNode, Json } from '../contracts/index.js';
+import { escapeInlineLiteral, serializeInlineMarkdown, type InlineStyleSpan } from './inline-markdown.js';
 
 /**
  * 编辑器文本投影：EditorNode 树 ⇄ Markdown 源文本。
@@ -24,6 +25,103 @@ const TRANSIENT = new Set(['draftTitle', 'draftVersion', 'convertedTaskIds', 'no
 const MARK_ORDER = ['link', 'bold', 'italic', 'strike', 'code', 'highlight'];
 const WRAP: Record<string, string> = { bold: '**', italic: '*', strike: '~~', code: '`', highlight: '==' };
 const ATOM_FENCES: Record<string, string> = { doc: 'childDocument', habit: 'habitDefinitionReference', calendar: 'calendarView', records: 'recordView', collection: 'documentCollection' };
+/** 文档正文的权威 Markdown 源文本，保存在根节点 attrs 中随 content 一起持久化。 */
+export const MARKDOWN_SOURCE_ATTR = 'markdownSource';
+
+export function markdownSourceOf(node: EditorNode | null | undefined): string | null {
+  const value = node?.attrs?.[MARKDOWN_SOURCE_ATTR];
+  return typeof value === 'string' ? value : null;
+}
+
+export function withMarkdownSource<T extends EditorNode>(node: T, source: string): T {
+  return { ...node, attrs: { ...(node.attrs ?? {}), [MARKDOWN_SOURCE_ATTR]: source } };
+}
+
+/** 服务端结构化修改后失效源文本缓存，让下次加载从派生树一次性重新投影。 */
+export function withoutMarkdownSource<T extends EditorNode>(node: T): T {
+  if (!node.attrs || !(MARKDOWN_SOURCE_ATTR in node.attrs)) return node;
+  const attrs = { ...node.attrs };
+  delete attrs[MARKDOWN_SOURCE_ATTR];
+  return { ...node, attrs: Object.keys(attrs).length ? attrs : undefined };
+}
+
+export interface PlanTaskSourceLine {
+  taskId: string;
+  title: string;
+  checked: boolean;
+  /** 整行替换标题时的字符范围；包含标题后、锚点前的空白。 */
+  titleStart: number;
+  titleEnd: number;
+  /** 同一行的来源文本，便于调用方做偏移编辑。 */
+  text: string;
+}
+
+/**
+ * 计划框内 `- [ ] 标题 ^t=<taskId>` 的行解析。任务标题在源文本里是任务数据库的可编辑缓存，
+ * 真正的任务身份是 taskId；所有需要读取或重写标题的地方都走这里，避免几套正则各写一遍。
+ */
+export function planTaskSourceLine(text: string): PlanTaskSourceLine | null {
+  const identity = /\s+\^t=([\w-]+)\s*$/.exec(text);
+  if (!identity) return null;
+  const before = text.slice(0, identity.index);
+  const marker = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[([ xX])\]\s+)?/.exec(before);
+  const titleStart = marker?.[0].length ?? 0;
+  const title = before.slice(titleStart).trimEnd();
+  return { taskId: identity[1], title, checked: marker?.[1] !== undefined && marker[1] !== ' ', titleStart, titleEnd: before.length, text };
+}
+
+export function replacePlanTaskTitle(line: PlanTaskSourceLine, title: string): string {
+  const encoded = title.replace(/\r?\n/g, '<br/>');
+  return line.text.slice(0, line.titleStart) + encoded + line.text.slice(line.titleEnd);
+}
+
+function planLineIndices(lines: string[]): number[] {
+  const result: number[] = [];
+  const fences: { kind: string; name: string }[] = [];
+  let code: { char: string; length: number } | null = null;
+  for (let index = 0; index < lines.length; index++) {
+    const text = lines[index];
+    if (code) {
+      if (new RegExp('^\\s*' + (code.char === '`' ? '`' : '~') + '{' + code.length + ',}\\s*$').test(text)) code = null;
+      continue;
+    }
+    if (!fences.length) {
+      const open = /^\s*(`{3,}|~{3,})(?:\s*\S*)?\s*$/.exec(text);
+      if (open) { code = { char: open[1][0], length: open[1].length }; continue; }
+    }
+    const open = /^:::\s*(\S+)(.*)$/.exec(text);
+    if (open) { fences.push({ name: open[1], kind: open[1] === 'plan' ? 'plan' : open[1] }); continue; }
+    if (/^:::\s*$/.test(text)) { fences.pop(); continue; }
+    if (fences[fences.length - 1]?.kind === 'plan') result.push(index);
+  }
+  return result;
+}
+
+export function listPlanTaskRefs(source: string): { taskId: string; title: string; checked: boolean }[] {
+  const lines = source.split('\n');
+  const refs: { taskId: string; title: string; checked: boolean }[] = [];
+  for (const index of planLineIndices(lines)) {
+    const parsed = planTaskSourceLine(lines[index]);
+    if (parsed) refs.push({ taskId: parsed.taskId, title: parsed.title, checked: parsed.checked });
+  }
+  return refs;
+}
+
+/** 打开文档或从服务端重新载入时，把任务数据库里的标题同步进源文本中的缓存行。 */
+export function reconcilePlanTaskTitles(source: string, titles: ReadonlyMap<string, string>): string {
+  const lines = source.split('\n');
+  let changed = false;
+  for (const index of planLineIndices(lines)) {
+    const parsed = planTaskSourceLine(lines[index]);
+    if (!parsed) continue;
+    const title = titles.get(parsed.taskId);
+    if (title === undefined || title === parsed.title) continue;
+    lines[index] = replacePlanTaskTitle(parsed, title);
+    changed = true;
+  }
+  return changed ? lines.join('\n') : source;
+}
+
 export interface TextProjectionOptions {
   /** 把事项身份解析成标题（计划框内的事项在库里存标题，不在文档树里）。 */
   taskTitle?: (taskId: string) => string | undefined;
@@ -62,21 +160,94 @@ function sortMarks(marks: EditorNode['marks']): EditorNode['marks'] {
   return marks?.length ? [...marks].sort((a, b) => MARK_ORDER.indexOf(a.type) - MARK_ORDER.indexOf(b.type)) : undefined;
 }
 
-function inlineText(node: EditorNode): string {
-  if (node.type === 'hardBreak') return '<br/>';
-  if (node.type === 'image') return imageText(node);
-  if (node.type !== 'text') return (node.content ?? []).map(inlineText).join('');
-  const marks = sortMarks(node.marks) ?? [];
-  const code = marks.some(mark => mark.type === 'code');
-  let value = code ? escape(node.text ?? '', /([\\`])/g) : escape(node.text ?? '');
-  for (const mark of [...marks].reverse()) {
-    if (mark.type === 'link') value = '[' + value + '](' + String(mark.attrs?.href ?? '') + ')';
-    else if (WRAP[mark.type]) value = WRAP[mark.type] + value + WRAP[mark.type];
-  }
-  return value;
+function minimalInlineEscape(char: string, index: number, text: string): string {
+  if (char === '\\') return '\\\\';
+  if (char === '`') return '\\`';
+  // 字面量 <br/> 不能被重新读成硬换行。
+  if (char === '<' && /^br\s*\/?>/i.test(text.slice(index + 1, index + 6))) return '\\<';
+  return char;
 }
 
-const inline = (nodes: EditorNode[] | undefined) => (nodes ?? []).map(inlineText).join('');
+function markSignature(mark: { type: string; attrs?: Record<string, unknown> }): string {
+  return mark.type + (mark.type === 'link' ? ':' + String(mark.attrs?.href ?? '') : '');
+}
+
+/** 用项目自己的行内解析器检查序列化结果，防止为了少转义而把字面量重新变成结构。 */
+function inlineEquivalent(source: string, text: string, spans: InlineStyleSpan[]): boolean {
+  const expected: Set<string>[] = Array.from({ length: text.length }, () => new Set());
+  for (const span of spans) for (let index = Math.max(0, span.from); index < Math.min(text.length, span.to); index++) expected[index].add(markSignature(span));
+  let actual = '';
+  const actualMarks: Set<string>[] = [];
+  for (const node of parseInline(source)) {
+    if (node.type === 'hardBreak' || node.type === 'image') return false;
+    if (node.type !== 'text') return false;
+    const signatures = (node.marks ?? []).map(markSignature);
+    for (const char of node.text ?? '') {
+      // 以 UTF-16 code unit 对齐，和 serializeInlineMarkdown 的索引保持一致。
+      const codeUnits = char.length === 1 ? [char] : char.split('');
+      for (const unit of codeUnits) { actual += unit; actualMarks.push(new Set(signatures)); }
+    }
+  }
+  if (actual !== text) return false;
+  for (let index = 0; index < text.length; index++) {
+    const left = expected[index];
+    const right = actualMarks[index];
+    if (!left || !right || left.size !== right.size) return false;
+    for (const value of left) if (!right.has(value)) return false;
+  }
+  return true;
+}
+
+const inlineSerializeVariants: { italic: '*' | '_'; bold: '**' | '__'; escape: typeof escapeInlineLiteral }[] = [
+  { italic: '*', bold: '**', escape: minimalInlineEscape },
+  { italic: '_', bold: '**', escape: minimalInlineEscape },
+  { italic: '*', bold: '__', escape: minimalInlineEscape },
+  { italic: '_', bold: '__', escape: minimalInlineEscape },
+  { italic: '*', bold: '**', escape: escapeInlineLiteral },
+  { italic: '_', bold: '**', escape: escapeInlineLiteral },
+  { italic: '*', bold: '__', escape: escapeInlineLiteral },
+  { italic: '_', bold: '__', escape: escapeInlineLiteral }
+];
+
+function serializeInlineChunk(text: string, spans: InlineStyleSpan[]): string {
+  let fallback = '';
+  for (const variant of inlineSerializeVariants) {
+    const result = serializeInlineMarkdown(text, spans, variant);
+    fallback = result.source;
+    if (inlineEquivalent(result.source, text, spans)) return result.source;
+  }
+  return fallback;
+}
+
+function serializeInlineNodes(nodes: EditorNode[]): string {
+  let output = '';
+  let text = '';
+  let spans: InlineStyleSpan[] = [];
+  const flush = () => {
+    if (!text) return;
+    output += serializeInlineChunk(text, spans);
+    text = '';
+    spans = [];
+  };
+  const visit = (node: EditorNode) => {
+    if (node.type === 'text') {
+      const from = text.length;
+      text += node.text ?? '';
+      for (const mark of node.marks ?? []) {
+        if (mark.type === 'link' || WRAP[mark.type]) spans.push({ type: mark.type, ...(mark.type === 'link' ? { attrs: { href: String(mark.attrs?.href ?? '') } } : {}), from, to: text.length });
+      }
+      return;
+    }
+    if (node.type === 'hardBreak') { flush(); output += '<br/>'; return; }
+    if (node.type === 'image') { flush(); output += imageText(node); return; }
+    for (const child of node.content ?? []) visit(child);
+  };
+  for (const node of nodes) visit(node);
+  flush();
+  return output;
+}
+
+const inline = (nodes: EditorNode[] | undefined) => serializeInlineNodes(nodes ?? []);
 
 export interface ImageMarkdown {
   src: string;
@@ -486,8 +657,21 @@ function parseInline(source: string, marks: EditorNode['marks'] = []): EditorNod
       }
     }
     if (char === '`') {
-      const close = source.indexOf('`', index + 1);
-      if (close > 0) { flush(); out.push({ type: 'text', text: unescape(source.slice(index + 1, close)), marks: sortMarks([...marks, { type: 'code' }]) }); index = close; continue; }
+      let length = 1;
+      while (source[index + length] === '`') length++;
+      let close = -1;
+      for (let cursor = index + length; cursor < source.length;) {
+        if (source[cursor] !== '`') { cursor++; continue; }
+        let run = 1;
+        while (source[cursor + run] === '`') run++;
+        if (run === length) { close = cursor; break; }
+        cursor += run;
+      }
+      if (close > 0) {
+        let body = source.slice(index + length, close);
+        if (body.length >= 2 && body.startsWith(' ') && body.endsWith(' ') && body.trim() !== '') body = body.slice(1, -1);
+        flush(); out.push({ type: 'text', text: body, marks: sortMarks([...marks, { type: 'code' }]) }); index = close + length - 1; continue;
+      }
     }
     if (char === '[') {
       const close = findClose(source, index + 1, ']');

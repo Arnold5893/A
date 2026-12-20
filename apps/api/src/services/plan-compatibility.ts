@@ -5,6 +5,7 @@ import { syncReferences } from './documents.js';
 import { attachPlacement, detachPlacement } from './plan-placement.js';
 import { ensureDailyIn } from './daily.js';
 import { scopeWhere } from './scope.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 
 /** Owner-serialized, atomic, repeatable repair. Never guess from document names. */
 export async function repairPlanCompatibility(ownerId:string){
@@ -47,7 +48,7 @@ export async function repairPlanCompatibility(ownerId:string){
     const old=migrate.get(id);migrate.set(id,{date:task.recordDate,calendar:calendar||!!old?.calendar,records:records||!!old?.records,oldDocumentId:doc.nodeId});
     if(!task.title.trim())warnings.push({taskId:id,documentId:doc.nodeId,reason:task.entries.length||task.completed||task.reflection?'空标题事项含有效数据，保留待修复':'空标题历史草稿，保留供检查，未批量删除'});
    }
-   if(changed){await syncReferences(tx,ownerId,doc.nodeId,content);await tx.document.update({where:{nodeId:doc.nodeId},data:{version:{increment:1}}});}
+   if(changed){await syncReferences(tx,ownerId,doc.nodeId,withoutMarkdownSource(content));await tx.document.update({where:{nodeId:doc.nodeId},data:{version:{increment:1}}});}
   }
   for(const [id,item] of migrate){
    const task=await tx.task.findFirst({where:{id,ownerId}});if(!task||task.deletedAt)continue;

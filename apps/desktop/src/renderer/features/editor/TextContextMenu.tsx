@@ -24,7 +24,7 @@ type Props = {
 const uid = () => crypto.randomUUID();
 
 export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAction, onPickImage, onOpenTask, onError, onEditTaskProps, onSetDefaultGroup, onReferenceTask, onReplaceHabitTask }: Props) {
-  const info = api?.getContext() ?? { taskId: null, inPlan: false, groupId: null, isHabit: false, planPresentation: 'todo' as const, planTaskCount: 0, lineText: '', hasSelection: false, surface: 'document' as const, inCodeBlock: false, inCalloutHeader: false };
+  const info = api?.getContext() ?? { taskId: null, inPlan: false, groupId: null, isHabit: false, planPresentation: 'todo' as const, planTaskCount: 0, lineText: '', hasSelection: false, surface: 'document' as const, inCodeBlock: false, inCalloutHeader: false, insertBlocked: false };
   const cellMenu = !!table && table.cell === true && info.surface === 'table-cell';
   const onlyTable = !!table && !cellMenu;
   const restricted = info.inPlan || info.inCodeBlock || info.inCalloutHeader;
@@ -110,7 +110,7 @@ export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAct
           {item('引用', <Quote size={17} />, () => api.toggleQuote())}
           {item('代码块', <Code size={17} />, () => api.toggleCodeBlock())}
         </HoverSubmenu>}
-        {!table && !restricted && <HoverSubmenu label="插入" icon={<Plus size={17} />} itemRole="menuitem">
+        {!table && !restricted && !info.insertBlocked && <HoverSubmenu label="插入" icon={<Plus size={17} />} itemRole="menuitem">
           {isPlan && <>{item('计划框', <ListTodo size={17} />, insertPlan)}{info.hasSelection && item('转为计划框', <ListTodo size={17} />, () => api.convertSelectionToPlan())}<div className="separator" /></>}
           {item('图片', <Image size={17} />, onPickImage)}
           {item('标注', <MessageSquare size={17} />, () => api.insertSnippet('> [!💡]\n> \n'))}

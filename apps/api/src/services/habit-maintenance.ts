@@ -4,6 +4,7 @@ import { activeNodeIds, json, walk } from './common.js';
 import { createNodeIn } from './documents.js';
 import { initialize } from './daily.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 export async function ensureHabitMaintenance(ownerId:string){
  await initialize(ownerId);
  return transact(ownerId,async tx=>{
@@ -21,7 +22,7 @@ export async function ensureHabitMaintenance(ownerId:string){
   const existing=new Set<string>();walk(content,n=>{if(n.type==='habitDefinitionReference')existing.add(String(n.attrs?.habitId));});
   const habits=await tx.habitDefinition.findMany({where:{ownerId,deletedAt:null},orderBy:{createdAt:'asc'}});
   const missing=habits.filter(h=>!existing.has(h.id));
-  if(missing.length){content.content??=[];content.content.push(...missing.map(h=>({type:'habitDefinitionReference',attrs:{nodeId:randomUUID(),habitId:h.id}})),{type:'paragraph'});await tx.document.update({where:{nodeId:node.id},data:{content:json(content),version:{increment:1}}});}
+  if(missing.length){content.content??=[];content.content.push(...missing.map(h=>({type:'habitDefinitionReference',attrs:{nodeId:randomUUID(),habitId:h.id}})),{type:'paragraph'});await tx.document.update({where:{nodeId:node.id},data:{content:json(withoutMarkdownSource(content)),version:{increment:1}}});}
   return node;
  });
 }

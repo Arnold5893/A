@@ -5,6 +5,7 @@ import { walk } from './common.js';
 import { syncReferences } from './documents.js';
 import { ensureDailyIn } from './daily.js';
 import { scopeWhere } from './scope.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 
 export interface Placement { documentId: string; groupId: string; groupAttrs: EditorNode['attrs']; index: number; node: EditorNode }
 export async function placementOf(tx: Tx, task: { id: string; dailyDocumentId: string | null }): Promise<Placement | null> {
@@ -24,7 +25,7 @@ export async function detachPlacement(tx: Tx, ownerId: string, taskId: string, d
   if(!doc)return;
   const content = structuredClone(doc.content) as unknown as EditorNode;
   walk(content, n => { if (n.type === 'recordGroup') n.content = n.content?.filter(c => c.attrs?.taskId !== taskId); });
-  await syncReferences(tx, ownerId, documentId, content);
+  await syncReferences(tx, ownerId, documentId, withoutMarkdownSource(content));
   await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
 }
 export async function attachPlacement(tx: Tx, ownerId: string, documentId: string, taskId: string, previous?: Placement | null, exact = false) {
@@ -40,7 +41,7 @@ export async function attachPlacement(tx: Tx, ownerId: string, documentId: strin
   walk(content, n => { if (n.type === 'recordGroup') n.content = n.content?.filter(c => c.attrs?.taskId !== taskId); });
   group.content ??= [];
   group.content.splice(exact && previous ? Math.min(previous.index, group.content.length) : group.content.length, 0, previous?.node ?? { type: 'taskReference', attrs: { nodeId: randomUUID(), taskId } });
-  await syncReferences(tx, ownerId, documentId, content);
+  await syncReferences(tx, ownerId, documentId, withoutMarkdownSource(content));
   await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
 }
 export async function relocateIn(tx: Tx, ownerId: string, task: { id: string; recordDate: string | null; dailyDocumentId: string | null; calendarOverride?: boolean | null; recordsOverride?: boolean | null }, date: string | null) {

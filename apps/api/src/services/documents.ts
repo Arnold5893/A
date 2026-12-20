@@ -8,6 +8,7 @@ import { defaultDocumentName } from './filename-prefix.js';
 import { syncTaskDeletionHistory } from './document-task-history.js';
 import { syncPlanMembership } from './connections.js';
 import { today } from '../../../../packages/date/index.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 
 export async function syncReferences(tx: Tx, ownerId: string, documentId: string, content: EditorNode) {
   await tx.document.findUniqueOrThrow({where:{nodeId:documentId},select:{nodeId:true}});
@@ -188,7 +189,8 @@ export async function duplicateDocument(ownerId: string, id: string) {
       for(const child of n.content??[])await makeBody(child);
     };await makeBody(source);
     const content = await copyContent(tx, ownerId, source);
-    await tx.document.update({ where: { nodeId: copy.id }, data: { content: json(content), calendarDefault: doc.calendarDefault, recordsDefault: doc.recordsDefault,calendarBase:doc.calendarDefault,recordsBase:doc.recordsDefault, includeHabits: false } });
-    await syncReferences(tx, ownerId, copy.id, content);await syncPlanMembership(tx,ownerId,copy.id); return copy;
+    const copied = withoutMarkdownSource(content);
+    await tx.document.update({ where: { nodeId: copy.id }, data: { content: json(copied), calendarDefault: doc.calendarDefault, recordsDefault: doc.recordsDefault,calendarBase:doc.calendarDefault,recordsBase:doc.recordsDefault, includeHabits: false } });
+    await syncReferences(tx, ownerId, copy.id, copied);await syncPlanMembership(tx,ownerId,copy.id); return copy;
   });
 }

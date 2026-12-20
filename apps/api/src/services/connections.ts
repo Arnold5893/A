@@ -2,6 +2,7 @@ import {db,type Tx} from '../db/index.js';
 import {activeNodeIds,json} from './common.js';
 import {syncReferences} from './documents.js';
 import type {EditorNode} from '../../../../packages/contracts/index.js';
+import {withoutMarkdownSource} from '../../../../packages/editor/project.js';
 /** Compatibility metadata is derived from plan identity, never from user switches. */
 export async function connectionTree(tx:Tx,ownerId:string){
  const plans=new Set((await tx.dailyPlanIndex.findMany({where:{ownerId},select:{documentId:true}})).map(plan=>plan.documentId));
@@ -16,7 +17,9 @@ export async function syncPlanMembership(tx:Tx,ownerId:string,rootId:string){
   await tx.document.update({where:{nodeId:node.id},data:{calendarDefault:node.connections.calendar,recordsDefault:node.connections.records}});
   await syncReferences(tx,ownerId,node.id,content);
   await tx.recordGroup.updateMany({where:{documentId:node.id},data:{calendarEnabled:node.connections.calendar,recordsEnabled:node.connections.records}});
-  if(JSON.stringify(content)!==JSON.stringify(current.content)||current.calendarDefault!==node.connections.calendar||current.recordsDefault!==node.connections.records)await tx.document.update({where:{nodeId:node.id},data:{content:json(content),version:{increment:1}}});
+  const contentChanged=JSON.stringify(content)!==JSON.stringify(current.content);
+  if(contentChanged)await tx.document.update({where:{nodeId:node.id},data:{content:json(withoutMarkdownSource(content)),version:{increment:1}}});
+  else if(current.calendarDefault!==node.connections.calendar||current.recordsDefault!==node.connections.records)await tx.document.update({where:{nodeId:node.id},data:{version:{increment:1}}});
  }
 }
 export const readConnectionTree=(ownerId:string)=>connectionTree(db,ownerId);

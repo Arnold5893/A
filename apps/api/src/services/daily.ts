@@ -10,6 +10,7 @@ import { activeNodeIds, fail, ownedNode } from './common.js';
 import { syncPlanMembership } from './connections.js';
 import { insertReference } from './tasks.js';
 import type { EditorNode } from '../../../../packages/contracts/index.js';
+import { withoutMarkdownSource } from '../../../../packages/editor/project.js';
 export async function initialize(ownerId: string) {
   // Normal opens are read-only. Concurrent first opens still recheck under the owner lock.
   const existing = await db.userSetting.findUnique({ where: { ownerId } });
@@ -44,7 +45,8 @@ export async function ensureHabitsIn(tx: Tx, ownerId: string, documentId: string
   if (!group) {
     const content = structuredClone(doc.content) as unknown as EditorNode; const nodeId = randomUUID(); const groupId = randomUUID();
     content.content ??= []; content.content.push({ type: 'recordGroup', attrs: { nodeId, groupId, presentation: 'todo' } });
-    await syncReferences(tx, ownerId, documentId, content); await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
+    const detached = withoutMarkdownSource(content);
+    await syncReferences(tx, ownerId, documentId, detached); await tx.document.update({ where: { nodeId: documentId }, data: { version: { increment: 1 } } });
     doc = await tx.document.findUniqueOrThrow({ where: { nodeId: documentId }, include: { groups: true } }); group = doc.groups.find(group=>group.id===groupId);
   }
   if(!group)fail('NO_GROUP','习惯参与组未能创建，请重试');
@@ -80,7 +82,7 @@ async function removePlanHabitReferences(tx:Tx,ownerId:string,documentId:string,
  remove(content);
  if(!content.content?.length)content.content=[{type:'paragraph'}];
  // Only detach this document's references. Occurrences, task facts, time and other sources survive.
- await syncReferences(tx,ownerId,documentId,content);
+ await syncReferences(tx,ownerId,documentId,withoutMarkdownSource(content));
  await tx.task.updateMany({where:{ownerId,dailyDocumentId:documentId,id:{in:[...removeIds].filter((id):id is string=>!!id)}},data:{dailyDocumentId:null}});
  return removeIds.size;
 }
