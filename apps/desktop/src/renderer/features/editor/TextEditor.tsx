@@ -847,7 +847,6 @@ class ImageWidget extends WidgetType {
     handle.type = 'button';
     handle.className = 'image-resize-handle';
     handle.setAttribute('aria-label', '等比例缩放图片');
-    handle.title = '拖动缩放；方向键调整；双击恢复原始大小';
     const currentWidth = () => Math.round(frame.getBoundingClientRect().width || image.getBoundingClientRect().width || (this.width ?? 0));
     const clamp = (width: number) => Math.max(IMAGE_MIN_WIDTH, Math.min(IMAGE_MAX_WIDTH, Math.round(frame.parentElement?.clientWidth || IMAGE_MAX_WIDTH), Math.round(width)));
     const commit = (width: number | null) => {

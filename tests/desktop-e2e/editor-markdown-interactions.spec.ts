@@ -468,7 +468,14 @@ test('标注、代码块、图片与查找替换', async () => {
     await page.locator('input[aria-label="选择图片"]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png });
     await expect(page.locator('.cm-md-image-frame')).toHaveCount(1);
     await page.locator('.cm-md-image-frame').click();
-    await page.locator('.image-resize-handle').focus();
+    const imageHandle = page.locator('.image-resize-handle');
+    await expect(imageHandle).toBeVisible();
+    await expect(imageHandle).not.toHaveAttribute('title');
+    await expect(imageHandle).toHaveAttribute('aria-label', '等比例缩放图片');
+    await imageHandle.hover();
+    await page.waitForTimeout(450);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await imageHandle.focus();
     await page.keyboard.press('ArrowRight');
     await expect.poll(() => docText(body)).toContain('{width=');
   } finally {

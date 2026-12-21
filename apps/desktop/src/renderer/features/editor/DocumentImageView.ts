@@ -8,7 +8,7 @@ export const imageView: NodeViewRenderer = ({ node: initial, editor, getPos }) =
   const dom = document.createElement('div'); dom.className = 'document-image-frame'; dom.contentEditable = 'false';
   const image = document.createElement('img'); image.className = 'document-image'; image.draggable = false;
   const handle = document.createElement('button'); handle.type = 'button'; handle.className = 'image-resize-handle';
-  handle.setAttribute('aria-label', '等比例缩放图片'); handle.title = '拖动缩放；方向键调整；双击恢复原始大小';
+  handle.setAttribute('aria-label', '等比例缩放图片');
   dom.append(image, handle);
   let drag: { id: number; x: number; width: number; next: number } | null = null;
   const paintWidth = (width: unknown) => {
