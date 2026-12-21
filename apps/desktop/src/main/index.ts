@@ -3,16 +3,33 @@ import { join } from 'node:path';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import { z } from 'zod';
-import { operations, type Operation, type EditorNode, type TaskDTO } from '../../../../packages/contracts/index.js';
+import { operations, type Operation, type EditorNode, type TaskDTO, type UpdateState } from '../../../../packages/contracts/index.js';
 import * as transport from './transport.js';
 import { expandExportViews } from './export-views.js';
 import { documentMarkdown } from './export-markdown.js';
 import * as imports from './imports/manager.js';
 import {local,closeLocal} from './local/client.js';
+import {DesktopUpdater} from './updater.js';
 app.setName('A');
 app.setAppUserModelId('app.a.desktop');
 if(process.env.A_USER_DATA)app.setPath('userData',process.env.A_USER_DATA);
 let window:BrowserWindow|null=null;let quitting=false;
+let storageClosing=false;let manualUpdateInstall=false;let skipUpdateInstallOnQuit=false;
+let closePrepared=false;let closeRequestPending=false;
+let updateController:DesktopUpdater|null=null;
+const rendererFlushRequests=new Map<string,{resolve:()=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
+function unavailableUpdateState(reason='自动更新初始化失败。'):UpdateState{
+  return {phase:'disabled',currentVersion:app.getVersion(),availableVersion:null,progressPercent:null,error:null,lastCheckedAt:null,disabledReason:reason};
+}
+function flushRendererBeforeClose(){
+  if(!window||window.isDestroyed()||window.webContents.isDestroyed()||window.webContents.isLoading())return Promise.resolve();
+  return new Promise<void>((resolve,reject)=>{
+    const requestId=randomUUID();
+    const timer=setTimeout(()=>{rendererFlushRequests.delete(requestId);reject(new Error('等待界面保存超时。'));},4000);
+    rendererFlushRequests.set(requestId,{resolve,reject,timer});
+    window!.webContents.send('a-desktop:flush-before-close',requestId);
+  });
+}
 const primary=app.requestSingleInstanceLock();if(!primary)app.quit();
 app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.focus();}});
 const uuid=z.string().uuid();
@@ -28,6 +45,15 @@ function registerIPC(){
     if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame)throw new Error('非法调用来源');
     if(typeof operation!=='string'||Buffer.byteLength(JSON.stringify(input??null))>13*1024*1024)throw new Error('请求不合法');
     switch(operation){
+      case'app.info':return {version:app.getVersion(),platform:process.platform,packaged:app.isPackaged};
+      case'updates.status':return updateController?.status()??unavailableUpdateState();
+      case'updates.check':return updateController?.check()??unavailableUpdateState();
+      case'updates.install':{
+        if(!updateController?.controller.isReady())throw new Error('更新尚未准备完成');
+        if(imports.hasPendingImports())throw new Error('请先完成或取消导入');
+        if(quitting||storageClosing)throw new Error('应用正在退出');
+        manualUpdateInstall=true;quitting=true;app.quit();return;
+      }
       case'session':return transport.session();
       case'login':return transport.login(z.object({email:z.email(),password:z.string().min(8).max(200),name:z.string().max(100).optional(),timezone:z.string().max(100),register:z.boolean()}).strict().parse(input));
       case'logout':if(imports.hasPendingImports())throw new Error('请先完成或取消导入');return transport.logout();
@@ -63,6 +89,12 @@ function registerIPC(){
       default:throw new Error('不允许的调用');
     }
   });
+  ipcMain.on('a-desktop:flush-before-close-result',(event,requestId,error)=>{
+    if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||typeof requestId!=='string')return;
+    const pending=rendererFlushRequests.get(requestId);if(!pending)return;
+    rendererFlushRequests.delete(requestId);clearTimeout(pending.timer);
+    if(typeof error==='string'&&error)pending.reject(new Error(error));else pending.resolve();
+  });
 }
 async function createWindow(){
   const stateFile=join(app.getPath('userData'),'window.json');let state:{width:number;height:number;x?:number;y?:number;maximized?:boolean}={width:1440,height:920};try{state={...state,...JSON.parse(await readFile(stateFile,'utf8'))};}catch{/* default window */}
@@ -71,9 +103,33 @@ async function createWindow(){
   if(state.maximized)window.maximize();
   window.webContents.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url))void shell.openExternal(url);return{action:'deny'};});
   window.webContents.on('will-navigate',(event,url)=>{event.preventDefault();if(/^https?:\/\//i.test(url))void shell.openExternal(url);});
+  const saveWindowState=()=>{if(!window)return;const bounds=window.getNormalBounds();void writeFile(stateFile,JSON.stringify({...bounds,maximized:window.isMaximized()}));};
   window.on('close',event=>{
-    if(!quitting&&imports.hasPendingImports()){event.preventDefault();void dialog.showMessageBox(window!,{type:'question',message:'仍有未保存的导入结果',buttons:['继续等待','取消关闭','放弃未保存结果并退出'],defaultId:1,cancelId:1}).then(async result=>{if(result.response===2){await imports.cancel();quitting=true;window?.close();}});return;}
-    const bounds=window!.getNormalBounds();void writeFile(stateFile,JSON.stringify({...bounds,maximized:window!.isMaximized()}));
+    if(quitting||storageClosing){saveWindowState();return;}
+    if(imports.hasPendingImports()){
+      event.preventDefault();
+      if(closeRequestPending)return;
+      closeRequestPending=true;
+      void dialog.showMessageBox(window!,{type:'question',message:'仍有未保存的导入结果',buttons:['继续等待','取消关闭','放弃未保存结果并退出'],defaultId:1,cancelId:1}).then(async result=>{
+        if(result.response!==2){closeRequestPending=false;return;}
+        try{await imports.cancel();}catch(error){console.error('取消导入失败',error);closeRequestPending=false;return;}
+        skipUpdateInstallOnQuit=true;quitting=true;closePrepared=true;saveWindowState();window?.close();
+      }).catch(error=>{console.error('关闭确认失败',error);closeRequestPending=false;});
+      return;
+    }
+    if(closePrepared){saveWindowState();return;}
+    event.preventDefault();
+    if(closeRequestPending)return;
+    closeRequestPending=true;
+    void (async()=>{
+      try{await flushRendererBeforeClose();}
+      catch(error){
+        const choice=await dialog.showMessageBox(window!,{type:'warning',message:'还有内容尚未保存',detail:(error as Error).message,buttons:['取消关闭','仍然关闭'],defaultId:0,cancelId:0});
+        if(choice.response!==1){closeRequestPending=false;return;}
+        skipUpdateInstallOnQuit=true;
+      }
+      saveWindowState();closePrepared=true;window?.close();
+    })();
   });
   if(process.env.ELECTRON_RENDERER_URL&&!app.isPackaged)await window.loadURL(process.env.ELECTRON_RENDERER_URL);else await window.loadFile(join(import.meta.dirname,'../renderer/index.html'));
 }
@@ -87,8 +143,19 @@ void app.whenReady().then(async()=>{
     try{await transport.initializeTransport();await local('restore',{path:selected.filePaths[0],replace:true});await transport.session();}catch(restoreError){await closeLocal();if(previous)await writeFile(pointer,previous);else{const {rm}=await import('node:fs/promises');await rm(pointer,{force:true});}dialog.showErrorBox('恢复未完成，原空间已保留',(restoreError as Error).message);app.quit();return;}
   }
   electronSession.defaultSession.setPermissionRequestHandler((_webContents,_permission,callback)=>callback(false));
-  registerIPC();await createWindow();
+  try{updateController=new DesktopUpdater();}catch(error){console.error('自动更新初始化失败',error);}
+  registerIPC();await createWindow();updateController?.start();
 });
 app.on('window-all-closed',()=>app.quit());
-let storageClosing=false;
-app.on('before-quit',event=>{if(storageClosing)return;event.preventDefault();storageClosing=true;void closeLocal().finally(()=>app.quit());});
+app.on('before-quit',event=>{
+  if(storageClosing)return;
+  event.preventDefault();storageClosing=true;
+  void (async()=>{
+    try{
+      if(skipUpdateInstallOnQuit&&!manualUpdateInstall)updateController?.preventInstallOnQuit();
+      await closeLocal();
+      if(manualUpdateInstall&&updateController?.installNow(true))return;
+    }catch(error){console.error('关闭本地空间失败',error);}
+    app.quit();
+  })();
+});

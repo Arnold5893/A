@@ -4,9 +4,14 @@ electronVersion: 45.5.0
 directories:
   app: apps/desktop
   output: release
-# 发布由 .github/workflows/release.yml 负责。
-# 这里显式置空，避免 electron-builder 检测到 git tag 后自行发布（v27 将移除该隐式行为）。
-publish: null
+# 桌面自动更新只承诺 Windows x64。这里只提供更新源元数据的提供方；
+# 实际上传仍由 .github/workflows/release.yml 完成，脚本固定带 --publish never，
+# 避免 electron-builder 检测到 git tag 后自行发布。
+publish:
+  provider: github
+  owner: Arnold5893
+  repo: A
+  releaseType: release
 files:
   - out/**/*
   - package.json
@@ -48,6 +53,8 @@ linux:
       arch: [x64]
 nsis:
   include: apps/desktop/resources/installer.nsh
+  # GitHub 资产上传会把空格改成点号；固定文件名，保证 latest.yml 引用的路径与实际资产一致。
+  artifactName: A.Setup.${version}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: false

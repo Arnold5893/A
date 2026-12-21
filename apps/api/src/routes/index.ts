@@ -5,6 +5,7 @@ import {auth} from '../auth/index.js';
 import {db} from '../db/index.js';
 import {AppError,fail} from '../services/common.js';
 import {registerBusinessRoutes,type Handler} from './business.js';
+import {API_VERSION} from '../version.js';
 export async function registerRoutes(app: FastifyInstance) {
   app.setErrorHandler((error, request, reply) => {
     const err = error as Error;
@@ -22,7 +23,7 @@ export async function registerRoutes(app: FastifyInstance) {
     reply.status(response.status); response.headers.forEach((v,k)=>reply.header(k,v)); return reply.send(await response.text());
   } });
   app.get('/api/health', async () => ({ status: 'ok' }));
-  app.get('/api/ready', async (_request, reply) => { try { await db.$queryRaw`SELECT 1`; return { status: 'ready' }; } catch { return reply.code(503).send({ status: 'unavailable' }); } });
+  app.get('/api/ready', async (_request, reply) => { try { await db.$queryRaw`SELECT 1`; return { status: 'ready', version: API_VERSION }; } catch { return reply.code(503).send({ status: 'unavailable' }); } });
   const route = (method: 'GET'|'POST'|'PUT'|'PATCH'|'DELETE', path: string, handler: Handler, envelope = true) => app.route({ method, url: `/api/v1${path}`,...(path==='/publisher/snapshot'?{bodyLimit:64*1024*1024}:{}), handler: async request => {
     if(process.env.ALLOW_LEGACY_PRIVATE_API!=='true'&&!/^\/(cloud\/|publisher(?:\/|$)|shares(?:\/|$)|shared\/|record-tasks\/|comments\/)/.test(path))fail('LOCAL_ONLY','私人数据由桌面本地空间处理',403);
     const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });

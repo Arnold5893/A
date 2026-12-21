@@ -51,6 +51,9 @@ jobs:
       - name: 生成 Prisma Client
         run: pnpm db:generate
 
+      - name: 发布版本一致性
+        run: pnpm version:check
+
       - name: 类型检查
         run: pnpm typecheck
 

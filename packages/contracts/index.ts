@@ -28,6 +28,9 @@ export interface TrashedTaskDTO { id: string; title: string; recordDate: string 
 export interface CommentDTO { id: string; authorId: string; authorName: string; rootId: string | null; replyToId: string | null; body: string; createdAt: string; deletedAt: string | null }
 export interface UserDTO { id: string; name: string; email: string; timezone: string }
 export interface CloudStatus {user:UserDTO|null;enabled:boolean;paused:boolean;pending:boolean;pendingRevocations:number;lastPublished:string|null;error:string|null}
+export type UpdatePhase='disabled'|'idle'|'checking'|'downloading'|'ready'|'error';
+export interface UpdateState {phase:UpdatePhase;currentVersion:string;availableVersion:string|null;progressPercent:number|null;error:string|null;lastCheckedAt:string|null;disabledReason:string|null}
+export interface AppInfo {version:string;platform:string;packaged:boolean}
 export interface SharedSpaceBinding {workspaceId:string;revision:number;active:boolean;updatedAt:string}
 export interface WorkspaceStatus {path:string;backupDirectory:string;lastBackup:string|null;error:string|null;unencrypted:true;sharingPaused:boolean}
 export interface BootstrapDTO { cloudUser?:UserDTO|null;user: UserDTO; nodes: TreeNode[]; habits: HabitDTO[]; fields: FieldDTO[]; settings: { dailyPlanFolderId: string | null }; sharedWithMe: { ownerId: string; name: string }[] }
@@ -54,6 +57,9 @@ export interface Bridge {
   imports: { selectFiles(): Promise<ImportFile[]>; start(input: { fileRefs: string[]; targetFolderId: string | null; encoding?: string }): Promise<ImportResult[]>; status(): Promise<ImportResult[]>; retry(id: string, encoding?: string): Promise<ImportResult[]>; cancel(): Promise<void> };
   exportFile(format: 'json' | 'md' | 'csv', documentId?: string): Promise<boolean>;
   editClipboard(action:'copy'|'cut'|'paste'|'pastePlain'):Promise<void>;
+  app: {info():Promise<AppInfo>};
+  updates: {status():Promise<UpdateState>;check():Promise<UpdateState>;install():Promise<void>};
+  lifecycle: {setCloseFlushHandler(handler:()=>Promise<void>):void};
 }
 export const operations = {
   cloudBootstrap:['GET','/cloud/bootstrap'],publisherState:['GET','/publisher'],bindPublisher:['POST','/publisher/bind'],publishSnapshot:['PUT','/publisher/snapshot'],

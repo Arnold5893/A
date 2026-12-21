@@ -5,6 +5,7 @@ import { today } from '../../packages/date/index.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { BootstrapDTO, DocumentDTO, TaskDTO } from '../../packages/contracts/index.js';
+import { API_VERSION } from '../../apps/api/src/version.js';
 let app:FastifyInstance;
 let ownerToken='';let friendToken='';let ownerId='';let friendEmail='';let docId='';let groupId='';let taskId='';let shareId='';
 async function request<T>(method:'GET'|'POST'|'PATCH'|'PUT'|'DELETE',path:string,body?:unknown,token=ownerToken){const response=await app.inject({method,url:`/api/v1${path}`,headers:{authorization:`Bearer ${token}`,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{payload:JSON.stringify(body)})});const result=response.json();return{status:response.statusCode,data:result.data as T,error:result.error};}
@@ -16,6 +17,12 @@ beforeAll(async()=>{
 },30000);
 afterAll(async()=>{await app?.close();const {db}=await import('../../apps/api/src/db/index.js');await db.$disconnect();});
 describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
+ it('就绪接口返回与包一致的共享服务版本',async()=>{
+  const ready=await app.inject({method:'GET',url:'/api/ready'});
+  expect(ready.statusCode).toBe(200);
+  expect(ready.json()).toEqual({status:'ready',version:API_VERSION});
+  expect(API_VERSION).not.toBe('0.0.0-unknown');
+ });
  it('初始化无习惯文件夹，10 并发 ensure 只生成一份计划与实例',async()=>{const b=await request<BootstrapDTO>('GET','/bootstrap');expect(b.status).toBe(200);expect(b.data.nodes.filter(n=>n.kind==='folder').map(n=>n.title)).toEqual(['每日计划','文档','随笔']);const result=await Promise.all(Array.from({length:10},()=>request<{documentId:string}>('POST','/daily-plans/ensure',{date:'2099-11-28'})));expect(result.every(r=>r.status===200),JSON.stringify(result)).toBe(true);expect(new Set(result.map(r=>r.data.documentId)).size).toBe(1);docId=result[0].data.documentId;const doc=await request<DocumentDTO>('GET',`/documents/${docId}`);expect(doc.data.tasks).toHaveLength(3);groupId=doc.data.groups[0].id;});
  it('移除模板接口与配置；普通文档编辑不影响后续新建',async()=>{
   const b=(await request<BootstrapDTO>('GET','/bootstrap')).data;
@@ -35,7 +42,7 @@ describe.sequential('真实 PostgreSQL / Better Auth 双账号闭环',()=>{
   expect(exported).not.toHaveProperty('templates');
  });
  it('文档插入事务、同名事项不合并，任务 JSON 仅引用身份',async()=>{let doc=(await request<DocumentDTO>('GET',`/documents/${docId}`)).data;const create=()=>request<TaskDTO>('POST','/tasks',{id:randomUUID(),nodeId:randomUUID(),title:'学习',documentId:docId,groupId,expectedDocumentVersion:doc.version,recordDate:'2099-11-28'});const a=await create();expect(a.status,JSON.stringify(a.error)).toBe(200);taskId=a.data.id;doc=(await request<DocumentDTO>('GET',`/documents/${docId}`)).data;const b=await create();expect(b.data.id).not.toBe(taskId);expect(JSON.stringify(doc.content)).not.toContain('"completed"');expect(JSON.stringify(doc.content)).not.toContain('学习');});
- it('旧版本拒绝；分段求和，不允许多段总值覆盖',async()=>{const task=(await request<TaskDTO>('GET',`/tasks/${taskId}`)).data;expect((await request('PATCH',`/tasks/${taskId}`,{expectedVersion:task.version,completed:true})).status).toBe(200);expect((await request('PATCH',`/tasks/${taskId}`,{expectedVersion:task.version,title:'过期'})).status).toBe(409);await request('POST',`/tasks/${taskId}/time-entries`,{durationSeconds:1500,note:'上午'});const result=await request<TaskDTO>('POST',`/tasks/${taskId}/time-entries`,{durationSeconds:1200,note:'下午'});expect(result.data.actualSeconds).toBe(2700);expect((await request('PUT',`/tasks/${taskId}/manual-duration`,{value:'60'})).error.code).toBe('OPEN_SEGMENTS');});
+ it('旧版本拒绝；用时按整体时长替换，不做分段总值覆盖',async()=>{const task=(await request<TaskDTO>('GET',`/tasks/${taskId}`)).data;expect((await request('PATCH',`/tasks/${taskId}`,{expectedVersion:task.version,completed:true})).status).toBe(200);expect((await request('PATCH',`/tasks/${taskId}`,{expectedVersion:task.version,title:'过期'})).status).toBe(409);await request('POST',`/tasks/${taskId}/time-entries`,{durationSeconds:1500,note:'上午'});const result=await request<TaskDTO>('POST',`/tasks/${taskId}/time-entries`,{durationSeconds:1200,note:'下午'});expect(result.data.actualSeconds).toBe(2700);const replaced=await request<TaskDTO>('PUT',`/tasks/${taskId}/manual-duration`,{value:'60'});expect(replaced.status,JSON.stringify(replaced.error)).toBe(200);expect(replaced.data.actualSeconds).toBe(3600);expect(replaced.data.timeEntryCount).toBe(1);});
  it('计划成员自动加入并去重，连接开关接口已移除',async()=>{
   expect((await request('PATCH',`/nodes/${docId}/connections`,{records:false})).status).toBe(404);expect((await request('PATCH',`/documents/${docId}/settings`,{groups:[{id:groupId,recordsEnabled:false}]})).status).toBe(400);expect((await request('PATCH',`/documents/${docId}/settings`,{recordsDefault:false})).status).toBe(400);
   const task=(await request<TaskDTO>('GET',`/tasks/${taskId}`)).data;await request('PATCH',`/tasks/${taskId}`,{expectedVersion:task.version,directRecords:true});expect((await request<TaskDTO[]>('GET','/records')).data.filter(t=>t.id===taskId)).toHaveLength(1);expect((await request<DocumentDTO>('GET',`/documents/${docId}`)).data.tasks.some(t=>t.id===taskId)).toBe(true);

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '版本号（例如 v1.0.0），手动触发时使用'
+        description: '版本号（例如 v1.1.0），手动触发时使用'
         required: true
 
 permissions:
@@ -56,14 +56,16 @@ jobs:
       - name: 生成 Prisma Client
         run: pnpm db:generate
 
-      # 把 tag（v1.2.3）写进 package.json，保证产物文件名与 tag 一致
+      # 根、桌面端和服务端的发布版本必须同步；electron-builder 读的是 apps/desktop/package.json，
+      # 只更新根目录会让安装包、更新比较和服务端 /api/ready 各自读到不同版本。
       - name: 同步版本号
         shell: bash
         run: |
           REF="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           VERSION="${REF#v}"
           echo "构建版本: $VERSION"
-          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          node scripts/version.mjs set "$VERSION"
+          node scripts/version.mjs check "$VERSION"
 
       - name: 构建 ${{ matrix.platform }}
         shell: bash
@@ -78,7 +80,8 @@ jobs:
             exit "$EXIT"
           fi
         env:
-          # macOS 未签名构建，跳过公证与签名
+          # v1.1.0 没有配置 Windows/Apple 签名证书；显式跳过自动发现，避免构建机上的
+          # 临时证书意外改变发布产物。以后提供签名配置时再统一启用签名与公证。
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: 上传构建产物
@@ -91,12 +94,43 @@ jobs:
             release/*.zip
             release/*.AppImage
             release/*.deb
+            release/*.blockmap
+            release/latest*.yml
             release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  server-package:
+    name: 服务端发布包
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 同步版本号
+        shell: bash
+        run: |
+          REF="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${REF#v}"
+          node scripts/version.mjs set "$VERSION"
+          node scripts/version.mjs check "$VERSION"
+
+      - name: 生成服务端归档
+        run: node scripts/package-api.mjs
+
+      - name: 上传服务端发布包
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-api
+          path: release/A-api-*.tar.gz
           if-no-files-found: error
 
   publish:
     name: 发布 Release
-    needs: build
+    needs: [build, server-package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -109,16 +143,16 @@ jobs:
         run: |
           cd artifacts
           ls -la
-          # GitHub 上传资产时会把文件名里的空格转成点号。这里先统一重命名，
-          # 让 SHA256SUMS.txt 记录的文件名与 Assets 里的一致，用户可直接核对。
-          for f in *.exe *.dmg *.zip *.AppImage *.deb; do
-            [ -f "$f" ] || continue
-            normalized="${f// /.}"
-            [ "$f" = "$normalized" ] || mv "$f" "$normalized"
-          done
+          # latest.yml 里的 path 必须与最终 GitHub 资产名逐字一致。NSIS 已经固定为
+          # A.Setup.<version>.exe，这里不再改名；发现空格直接失败，避免更新源静默 404。
+          if find . -maxdepth 1 -type f -name '* *' -print -quit | grep -q .; then
+            echo "发布资产名包含空格，latest.yml 路径会与实际资产不一致：" >&2
+            find . -maxdepth 1 -type f -name '* *' -print >&2
+            exit 1
+          fi
           # 各平台 SHA256SUMS 合并成一份，按文件名排序
-          if ls *.dmg *.exe *.AppImage *.deb *.zip >/dev/null 2>&1; then
-            sha256sum *.dmg *.exe *.AppImage *.deb *.zip 2>/dev/null | sort -k2 > SHA256SUMS.txt || true
+          if ls *.dmg *.exe *.AppImage *.deb *.zip *.tar.gz >/dev/null 2>&1; then
+            sha256sum *.dmg *.exe *.AppImage *.deb *.zip *.tar.gz 2>/dev/null | sort -k2 > SHA256SUMS.txt || true
           fi
           rm -f SHA256SUMS.txt.bak
 
@@ -127,6 +161,8 @@ jobs:
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          # 所有资产和 latest*.yml 上传完成前保持草稿；electron-updater 不会把草稿当作最新版本。
+          draft: true
           # 正文优先级：tag 注解 > 自动生成的 commit 列表。
           # 用 append_body 追加安装包信息，避免覆盖上面两者。
           generate_release_notes: true
@@ -143,14 +179,28 @@ jobs:
             | macOS | `A-*.dmg` / `A-*.zip`（未签名，首次打开需右键 → 打开） |
             | Linux x64 | `A-*.AppImage` / `A-*.deb` |
             | 源码 | `A-*-source.zip` |
+            | 共享服务端 | `A-api-*.tar.gz`（部署说明见仓库或发布说明） |
 
             校验值见 `SHA256SUMS.txt`。
 
-            > 本版本安装包未进行代码签名。Windows 会提示“未知发布者”，macOS 需手动绕过 Gatekeeper。
+            Windows x64 安装版从本版本开始使用 GitHub Releases 自动更新；下载后将在下次正常退出时安装。
+            1.0.0 没有更新器，从 1.0.0 升级到本版本需手动安装一次。
+            本版本安装包未进行代码签名，Windows 可能提示“未知发布者”。
           files: |
             artifacts/*.exe
             artifacts/*.dmg
             artifacts/*.zip
             artifacts/*.AppImage
             artifacts/*.deb
+            artifacts/*.blockmap
+            artifacts/latest*.yml
+            artifacts/A-api-*.tar.gz
             artifacts/SHA256SUMS.txt
+
+      - name: 发布 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          gh release edit "$TAG" --draft=false --repo Arnold5893/A

@@ -13,6 +13,7 @@ export function launchApp({userData,env={},timeout}:{userData:string;env?:Record
     env:{
       ...process.env,
       A_USER_DATA:userData,
+      A_DISABLE_UPDATE:'1',
       ...(process.env.A_TEST_RENDERER_URL?{ELECTRON_RENDERER_URL:process.env.A_TEST_RENDERER_URL}:{}),
       ...env
     },

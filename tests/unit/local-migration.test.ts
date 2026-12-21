@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -67,6 +67,16 @@ it('旧空间的 PublishedSpace 与进度列在打开时升级，评论读取不
   expect(comments.data).toEqual([]);
   const task=await workspace.request('task',{id:'legacy-task'}) as {data:{title:string}};
   expect(task.data.title).toBe('升级前记录');
+  // 单向迁移前必须留下旧结构完整备份，自动更新失败时仍可恢复。
+  const backups=await readdir(join(directory,'backups'));
+  const upgrade=backups.find(name=>name.includes('-pre-upgrade-v1-to-'));
+  if(!upgrade)throw new Error('没有生成升级前备份');
+  const previous=new DatabaseSync(join(directory,'backups',upgrade),{readOnly:true});
+  try{
+   expect(Number(previous.prepare('PRAGMA user_version').get()?.user_version)).toBe(1);
+   expect((previous.prepare("SELECT name FROM pragma_table_info('Task')").all() as {name:string}[]).map(row=>row.name)).toContain('progressPercent');
+  }finally{previous.close();}
+  expect(workspace.status().lastBackup).toBeTruthy();
  }finally{await workspace.close();await rm(directory,{recursive:true,force:true});}
 },30000);
 

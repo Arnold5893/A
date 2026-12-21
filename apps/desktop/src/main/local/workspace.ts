@@ -31,8 +31,14 @@ export class LocalWorkspace {
   // Keep native LIKE's matching algorithm, with Unicode-aware case conversion.
   db.function('lower',{deterministic:true},value=>value==null?null:String(value).toLowerCase());
   const version=Number(db.prepare('PRAGMA user_version').get()?.user_version);
+  let preUpgradeBackup:{path:string;createdAt:string}|null=null;
   if(!version){db.exec('BEGIN IMMEDIATE');try{db.exec(schemaSQL);db.exec(`CREATE TABLE WorkspaceMeta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE Asset(hash TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL);CREATE TABLE AssetReference(location TEXT NOT NULL,hash TEXT NOT NULL REFERENCES Asset(hash),PRIMARY KEY(location,hash));CREATE TABLE Draft(id TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=${SCHEMA_VERSION};`);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
-  else migrate(db);
+  else{
+    // 本地 schema 升级是单向的。先把旧库完整备份到备份目录，再执行任何结构改动；
+    // 备份失败时不迁移，避免自动更新后把原空间推到无法恢复的半升级状态。
+    if(version<SCHEMA_VERSION)preUpgradeBackup=await this.createPreUpgradeBackup(version);
+    migrate(db);
+  }
   this.tables=(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[]).filter(t=>!excluded.has(t.name)).map(t=>({name:t.name,columns:(db.prepare(`PRAGMA table_info("${t.name}")`).all() as {name:string}[]).map(c=>c.name)}));
   this.client=new PrismaClient({adapter:new NodeSQLite(db,v=>this.encode(v),v=>this.decode(v))});
   // SQLite does not have PostgreSQL's `mode` filter. LIKE remains the common filter.
@@ -51,6 +57,12 @@ export class LocalWorkspace {
   registerBusinessRoutes((method,path,handler,envelope=true)=>{this.routes.set(`${method} ${path}`,{handler,envelope});});
   this.backupDirectory=this.meta('backupDirectory')??this.backupDirectory;
   this.lastBackup=this.meta('lastBackup');this.lastRevision=Number(this.meta('backupRevision')??-1);
+  if(preUpgradeBackup){
+    this.setMeta('lastBackup',preUpgradeBackup.createdAt);
+    this.setMeta('lastBackupFile',preUpgradeBackup.path);
+    this.setMeta('backupRevision',String(this.revision()));
+    this.lastBackup=preUpgradeBackup.createdAt;this.lastRevision=this.revision();
+  }
   // A restored backup is data, never an authorization to resume publishing.
   if(this.meta('restored')==='true'){this.setMeta('sharingPaused','true');this.setMeta('restored','false');}
  }
@@ -89,6 +101,26 @@ export class LocalWorkspace {
  clearDraft(id:string){this.connection.exec('BEGIN IMMEDIATE');try{this.connection.prepare('DELETE FROM Draft WHERE id=?').run(id);this.references();this.collectAssets();this.setMeta('revision',String(this.revision()+1));this.connection.exec('COMMIT');}catch(e){this.connection.exec('ROLLBACK');throw e;}}
  status():BackupStatus{return {path:this.path,backupDirectory:this.backupDirectory,lastBackup:this.lastBackup,error:this.backupError,unencrypted:true,sharingPaused:this.meta('sharingPaused')==='true'};}
  async chooseBackupDirectory(path:string){await mkdir(path,{recursive:true});this.backupDirectory=path;this.lastRevision=-1;this.lastBackup=null;this.setMeta('backupDirectory',path);this.connection.prepare("DELETE FROM WorkspaceMeta WHERE key IN ('lastBackup','backupRevision','lastBackupFile')").run();return this.status();}
+ private async createPreUpgradeBackup(fromVersion:number){
+  let root=this.backupDirectory;
+  try{root=this.meta('backupDirectory')||root;}catch{/* 结构损坏的旧空间没有可读的 WorkspaceMeta 时仍使用默认备份目录 */}
+  await mkdir(root,{recursive:true});
+  const now=new Date();const name=`A-${now.toISOString().replace(/[:.]/g,'-')}-pre-upgrade-v${fromVersion}-to-v${SCHEMA_VERSION}-${randomUUID().slice(0,8)}.sqlite`;
+  const target=join(root,name);const temporary=target+'.tmp';
+  try{
+   await backup(this.connection,temporary);
+   const check=new DatabaseSync(temporary,{readOnly:true});
+   try{
+    if(check.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok')throw new Error('备份完整性校验失败');
+    if(Number(check.prepare('PRAGMA user_version').get()?.user_version)!==fromVersion)throw new Error('备份版本校验失败');
+   }finally{check.close();}
+   await rename(temporary,target);
+   return {path:target,createdAt:now.toISOString()};
+  }catch(error){
+   await rm(temporary,{force:true}).catch(()=>{});
+   throw new Error(`升级前备份失败，未改动本地空间：${(error as Error).message}`,{cause:error});
+  }
+ }
  async createBackup(force=false){
   if(!force&&this.lastRevision===this.revision()){const previous=this.meta('lastBackupFile');if(previous&&await stat(previous).then(()=>true,()=>false))return this.status();}
   const name=`A-${new Date().toISOString().replace(/[:.]/g,'-')}-${randomUUID().slice(0,8)}.sqlite`;const target=join(this.backupDirectory,name);const temporary=target+'.tmp';
@@ -149,7 +181,7 @@ export class LocalWorkspace {
   const fields=(await this.request('fields') as {data:FieldDTO[]}).data;
   // Projection only: no document bodies, private comments, filesystem paths or credentials.
   const labels=new Map((await this.client.node.findMany({select:{id:true,title:true}})).map(n=>[n.id,n.title]));
-  return {workspaceId:this.ownerId,revision:this.sharingRevision(),tasks:tasks.map(t=>{const {dailyDocumentId:_d,linkedDocumentId:_l,calendarOverride:_c,recordsOverride:_r,...value}=t;const values=Object.fromEntries(fields.filter(f=>Object.hasOwn(t.customValues,f.id)).map(f=>[f.id,t.customValues[f.id]]));for(const field of fields)if(field.type==='relation'&&Object.hasOwn(values,field.id))values[field.id]=typeof values[field.id]==='string'?labels.get(values[field.id] as string)??null:null;return {...value,customValues:values};}),fields};
+  return {workspaceId:this.ownerId,revision:this.sharingRevision(),tasks:tasks.map(t=>{const {dailyDocumentId:_d,linkedDocumentId:_l,calendarOverride:_c,recordsOverride:_r,commentCount:_n,undoToken:_u,...value}=t;const values=Object.fromEntries(fields.filter(f=>Object.hasOwn(t.customValues,f.id)).map(f=>[f.id,t.customValues[f.id]]));for(const field of fields)if(field.type==='relation'&&Object.hasOwn(values,field.id))values[field.id]=typeof values[field.id]==='string'?labels.get(values[field.id] as string)??null:null;return {...value,customValues:values};}),fields};
  }
  async close(){await this.client?.$disconnect();this.connection?.close();}
 }

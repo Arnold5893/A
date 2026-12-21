@@ -28,6 +28,7 @@ import { displayCombo, SHORTCUT_GROUPS } from './lib/shortcut-keys';
 import { FindBar } from './components/FindBar';
 import {CloudAccess} from './components/CloudAccess';
 import {WorkspaceStorage} from './components/WorkspaceStorage';
+import {AboutSettings} from './components/AboutSettings';
 
 export function App(){
  const [session,setSession]=useState<UserDTO|null|undefined>(undefined);
@@ -139,7 +140,7 @@ function SettingsDialog({open,onOpenChange,onLogout:_onLogout,category,onCategor
  useEffect(()=>{if(!open)return;void api<{settings:{themeId?:string}}|null>('preference',{contextKey:'interface-theme'}).then(v=>{const id=v?.settings?.themeId;if(id){setThemeId(id);applyTheme(id);}}).catch(()=>{});},[open]);
 
  const save=async(fn:()=>Promise<unknown>)=>{try{await fn();await ctx.refresh();setError('');ctx.notify('设置已保存');}catch(e){setError((e as Error).message);}};
- const categories=['账户','界面','工作区','快捷键','关于'];const settingSearch:Record<string,string>={'账户':'名称 邮箱 时区 登录 账号','界面':'主题 Today 日历 总记录 数据面板 侧栏 快捷入口 删除 恢复 重新添加 顺序','工作区':'每日计划 文件夹 习惯 备份 导出 服务 地址','快捷键':'键盘 按键 '+SHORTCUT_GROUPS.flatMap(group=>group.items.map(item=>item.label+' '+displayCombo(item.keys))).join(' '),'关于':'版本 A 桌面'};
+ const categories=['账户','界面','工作区','快捷键','关于'];const settingSearch:Record<string,string>={'账户':'名称 邮箱 时区 登录 账号','界面':'主题 Today 日历 总记录 数据面板 侧栏 快捷入口 删除 恢复 重新添加 顺序','工作区':'每日计划 文件夹 习惯 备份 导出 服务 地址','快捷键':'键盘 按键 '+SHORTCUT_GROUPS.flatMap(group=>group.items.map(item=>item.label+' '+displayCombo(item.keys))).join(' '),'关于':'版本 自动更新 更新 Windows 桌面'};
  return<><Modal wide className="settings-modal" open={open} onOpenChange={onOpenChange} title="设置"><div className="settings-layout">
  <aside className="settings-navigation"><label className="settings-search"><Search size={18}/><input aria-label="搜索设置" placeholder="搜索设置…" value={search} onChange={e=>setSearch(e.target.value)}/></label><div className="settings-navigation-list"><div className="settings-navigation-label">选项</div><nav aria-label="设置分类">{categories.filter(c=>(c+' '+settingSearch[c]).toLowerCase().includes(search.toLowerCase())).map(c=><button type="button" className={category===c?'selected':''} aria-current={category===c?'page':undefined} key={c} onClick={()=>onCategoryChange(c)}>{{'账户':<UserRound size={19}/>,'界面':<Settings size={19}/>,'工作区':<FolderIcon size={19}/>,'快捷键':<Keyboard size={19}/>,'关于':<Info size={19}/>}[c]}<span>{c}</span></button>)}</nav>{!categories.some(c=>(c+' '+settingSearch[c]).toLowerCase().includes(search.toLowerCase()))&&<p className="settings-search-empty">未找到相关设置</p>}</div></aside>
  <section ref={contentRef} className="settings-details" aria-label={category+'设置'}><div className="settings-content"><h2>{category}</h2>
@@ -174,7 +175,7 @@ function SettingsDialog({open,onOpenChange,onLogout:_onLogout,category,onCategor
   {category==='界面'&&<div className="settings-section"><h3>侧栏快捷入口</h3><p className="settings-description">拖拽侧栏快捷入口可调整顺序；移除仅影响显示。</p>{interfacePref.value.order.map(kind=><div className="shortcut-setting" key={kind}><span>{shortcutLabels[kind]}</span><span className="spacer"/><button className="button subtle" disabled={!interfacePref.ready} onClick={()=>void save(()=>interfacePref.save({...interfacePref.value,hidden:interfacePref.value.hidden.includes(kind)?interfacePref.value.hidden.filter(v=>v!==kind):[...interfacePref.value.hidden,kind]}))}>{interfacePref.value.hidden.includes(kind)?'重新添加':'删除入口'}</button></div>)}</div>}
  {category==='工作区'&&<><Field label="每日计划文件夹"><select value={ctx.bootstrap.settings.dailyPlanFolderId??''} onChange={e=>void save(()=>api('settings',{dailyPlanFolderId:e.target.value}))}>{ctx.nodes.filter(n=>n.kind==='folder').map(n=><option value={n.id} key={n.id}>{n.title}</option>)}</select></Field><WorkspaceStorage/></>}
  {category==='快捷键'&&<ShortcutsSettings/>}
- {category==='关于'&&<p className="settings-description">A · 每日计划与记录<br/>桌面版 1.0.0</p>}
+ {category==='关于'&&<AboutSettings/>}
  {error&&<div className="error">{error}</div>}</div></section></div></Modal></>;
 }
 import { useApp as ReactUseApp } from './lib/api';
