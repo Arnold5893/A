@@ -9,7 +9,7 @@ test('紧凑月历与中性灰度',async()=>{
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await launchApp({userData:dir});
  try{
-  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   await page.getByRole('button',{name:'日历',exact:true}).first().click();await expect(page.locator('.a-day-cell').first()).toBeVisible();
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1460,900));
   const inspect=()=>page.evaluate(()=>{const pick=(selector:string)=>{const e=document.querySelector<HTMLElement>(selector)!;if(!e)return null;const s=getComputedStyle(e),r=e.getBoundingClientRect();return {width:r.width,height:r.height,color:s.color,background:s.backgroundColor,border:s.borderColor,minHeight:s.minHeight};};return {viewport:{width:innerWidth,height:innerHeight},canvas:pick('.canvas'),grid:pick('.calendar-grid'),cell:pick('.a-day-cell'),weekend:pick('.a-weekend'),event:pick('.month-task'),nav:pick('.nav-row'),sidebar:pick('.sidebar')};});
@@ -33,7 +33,7 @@ test('紧凑月历与中性灰度',async()=>{
   await expect(page.locator('.month-task').first()).toHaveCSS('min-height','30px');
   await page.locator('.theme-option').filter({hasText:'黑白'}).click();await checkMono();
   await page.getByRole('dialog').getByLabel('关闭',{exact:true}).click();await page.reload();
-  await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  await expect(page.getByLabel('文档标题')).toBeVisible();
   await page.getByRole('button',{name:'日历',exact:true}).first().click();await checkMono();
   await page.screenshot({path:'test-results/calendar-restored.png'});
  }finally{await app.close();}

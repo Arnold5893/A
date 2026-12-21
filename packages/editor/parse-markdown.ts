@@ -3,6 +3,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import type {EditorNode} from '../contracts/index.js';
 import {isImageSource,isImageWidth} from '../contracts/images.js';
+import {parseCalloutHeader} from './callout.js';
 type Ast={type:string;value?:string;depth?:number;checked?:boolean|null;ordered?:boolean;start?:number;url?:string;alt?:string;title?:string|null;lang?:string;children?:Ast[]};
 const text=(value:string):EditorNode=>({type:'text',text:value});
 const paragraph=(value:string):EditorNode=>({type:'paragraph',...(value?{content:[text(value)]}:{})});
@@ -46,8 +47,16 @@ export function convertMarkdown(value: string, readImage:(html:string)=>{src:str
       case 'break': return [{type:'hardBreak'}]; case 'thematicBreak': return [{type:'horizontalRule'}];
       case 'blockquote': {
         const first=n.children?.[0],head=first?.type==='paragraph'?first.children?.[0]:undefined;
-        const match=head?.type==='text'?/^\[!callout\](?: ([^\n]*))?(?:\n|$)/.exec(head.value??''):null;
-        if(match){const remainder=head!.value!.slice(match[0].length);const inline=[...(remainder?[{...head!,value:remainder}]:[]),...(first?.children?.slice(1)??[])];const content=children({...n,children:[...(inline.length?[{...first!,children:inline}]:[]),...(n.children?.slice(1)??[])]});return [{type:'callout',attrs:{icon:match[1]?.slice(0,32)||'💡'},content:content.length?content:[paragraph('')]}];}
+        if(first?.type==='paragraph'&&head?.type==='text'){
+          const value=head.value??'';const newline=value.indexOf('\n');const firstLine=newline>=0?value.slice(0,newline):value;
+          const header=parseCalloutHeader(firstLine);
+          if(header){
+            const remainder=newline>=0?value.slice(newline+1):'';
+            const inline=[...(remainder?[{...head,value:remainder}]:[]),...(first.children?.slice(1)??[])];
+            const content=children({...n,children:[...(inline.length?[{...first,children:inline}]:[]),...(n.children?.slice(1)??[])]});
+            return [{type:'callout',attrs:{type:header.type,...(header.title?{title:header.title}:{}),...(header.fold?{fold:header.fold}:{})},content:content.length?content:[paragraph('')]}];
+          }
+        }
         return [{type:'blockquote',content:children(n)}];
       }
       case 'list': {

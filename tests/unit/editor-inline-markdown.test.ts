@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ChangeSet } from '@codemirror/state';
 import { EditorState } from '@codemirror/state';
-import { fromText, toText, markdownSourceOf, withMarkdownSource, withoutMarkdownSource, reconcilePlanTaskTitles } from '../../packages/editor/project.js';
+import { fromText, planTaskLineInfo, planTaskSourceLine, toText, markdownSourceOf, withMarkdownSource, withoutMarkdownSource, reconcilePlanTaskTitles } from '../../packages/editor/project.js';
 import { insertEmptyInlineMark, parseInlineSource, toggleInlineMark } from '../../apps/desktop/src/renderer/features/editor/inline-commands.js';
 import { planInlineFormat } from '../../apps/desktop/src/renderer/features/editor/inline-format-plan.js';
 
@@ -45,6 +45,32 @@ describe('源文本投影与语义化行内命令', () => {
     const next = ChangeSet.of(plan!.changes, state.doc.length).apply(state.doc).toString();
     expect(next).toBe('**one**\n\n**two**');
     expect(state.doc.toString()).toBe('one\n\ntwo');
+  });
+
+  it('清空标题后仍能识别复选框，标题同步不会把复选框替换成正文', () => {
+    expect(planTaskSourceLine('- [ ]  ^t=id')).toMatchObject({ taskId: 'id', title: '', checked: false });
+    expect(planTaskSourceLine('- [x]  ^t=id')).toMatchObject({ taskId: 'id', title: '', checked: true });
+    expect(reconcilePlanTaskTitles('::: plan groupId=g\n- [ ]  ^t=id\n:::', new Map([['id', 'test']])))
+      .toBe('::: plan groupId=g\n- [ ] test ^t=id\n:::');
+    expect(reconcilePlanTaskTitles('::: plan groupId=g\n- [x] ^t=id\n:::', new Map([['id', '已有']])))
+      .toBe('::: plan groupId=g\n- [x] 已有 ^t=id\n:::');
+    // 旧版本已经写坏的缺复选框任务行，在标题缓存同步时自愈。
+    expect(reconcilePlanTaskTitles('::: plan groupId=g\n- test  ^t=id\n:::', new Map([['id', 'test']])))
+      .toBe('::: plan groupId=g\n- [ ] test ^t=id\n:::');
+    // 空的事项行没有待保存标题，不能一直把草稿判定为未保存。
+    expect(planTaskLineInfo('- [ ] ')).toMatchObject({ taskId: null, title: '', hasCheckbox: true });
+    expect(planTaskLineInfo('- [ ]  ^t=id')).toMatchObject({ taskId: 'id', title: '', hasCheckbox: true });
+    expect(planTaskLineInfo('- [ ] 新事项')).toMatchObject({ taskId: null, title: '新事项' });
+  });
+
+  it('已有事项清空标题会生成带版本的标题草稿，投影保留空标题而不是回填旧标题', () => {
+    const context = { taskTitle: () => 'test', taskVersion: () => 2 };
+    const content = fromText('::: plan groupId=g\n- [ ]  ^t=id\n:::', context);
+    const reference = content.content![0].content![0];
+    expect(reference.attrs).toMatchObject({ taskId: 'id', draftTitle: '', draftVersion: 2 });
+    expect(toText(content, context)).toBe('::: plan groupId=g\n- [ ]  ^t=id\n:::');
+    const unchanged = fromText('::: plan groupId=g\n- [ ] test ^t=id\n:::', context);
+    expect(unchanged.content![0].content![0].attrs?.draftTitle).toBeUndefined();
   });
 
   it('源文本权威属性只随 content 持久化，服务端结构化修改可以显式失效它', () => {

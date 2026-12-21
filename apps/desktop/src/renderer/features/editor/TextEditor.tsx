@@ -10,7 +10,9 @@ import { insertEmptyInlineMark, type InlineMarkType } from './inline-commands';
 import { addQuotePrefix, clearBlockPrefix, linePrefixChange, parseLinePrefix, removeQuotePrefix, toggleHeadingPrefix, toggleListPrefix, type ListKind } from './line-prefix';
 import { readImages } from './DocumentImage';
 import { registerSearchView } from './document-search';
-import { imageMarkdown, parseImageText, planTaskSourceLine } from '../../../../../../packages/editor/project.js';
+import { imageMarkdown, parseImageText } from '../../../../../../packages/editor/project.js';
+import { nextTaskLinePrefix, parseTaskLine, planTaskLineInfo, planTaskSourceLine, replacePlanTaskTitle } from '../../../../../../packages/editor/task-line.js';
+import { calloutDefaultTitle, calloutDefinition, calloutIconSvg, formatCalloutHeader, normalizeCalloutAttrs, parseCalloutHeader, type CalloutAttrs, type CalloutHeader } from '../../../../../../packages/editor/callout.js';
 import { IMAGE_MAX_WIDTH, IMAGE_MIN_WIDTH } from '../../../../../../packages/contracts/images.js';
 import '../../editor-text.css';
 
@@ -109,7 +111,6 @@ const MARK_NODES: Record<string, string> = {
 const HIDDEN_MARKS = new Set(['HeaderMark', 'EmphasisMark', 'StrikethroughMark', 'HighlightMark', 'CodeMark', 'LinkMark', 'URL', 'CodeInfo', 'QuoteMark']);
 /** 行内标记只在光标进入/选中对应内容时露出，和 Obsidian Live Preview 一致；光标在行尾不算。 */
 const INLINE_MARK_PARENTS = new Set(['StrongEmphasis', 'Emphasis', 'Strikethrough', 'Highlight', 'InlineCode', 'Link']);
-const CALLOUT_ICONS = ['💡', '📌', 'ℹ️', '✅', '⚠️', '📝', '⭐', '❗'];
 const HEADING_CLASSES: Record<string, string> = { ATXHeading1: 'cm-md-h1', ATXHeading2: 'cm-md-h2', ATXHeading3: 'cm-md-h3', ATXHeading4: 'cm-md-h4', ATXHeading5: 'cm-md-h5', ATXHeading6: 'cm-md-h6' };
 const ATOM_FENCES = new Set(['calendarView', 'recordView', 'documentCollection', 'childDocument', 'habitDefinitionReference']);
 const NAMED_FENCES: Record<string, string> = {
@@ -271,14 +272,22 @@ function inCodeBlockAt(doc: EditorView['state']['doc'], pos: number): boolean {
   return codeBlockRanges(doc).some(range => pos >= range.from && pos <= range.to);
 }
 
+function parseCalloutLine(text: string): { prefix: string; inner: string; header: CalloutHeader } | null {
+  const match = /^([ \t]*>)[ \t]?(.*)$/.exec(text);
+  if (!match) return null;
+  const header = parseCalloutHeader(match[2]);
+  if (!header) return null;
+  return { prefix: text.slice(0, match[0].length - match[2].length), inner: match[2], header };
+}
+
 function inCalloutHeaderAt(doc: EditorView['state']['doc'], pos: number): boolean {
-  return /^([ \t]*>)[ \t]?\[![^\]]+\]/.test(doc.lineAt(pos).text);
+  return !!parseCalloutLine(doc.lineAt(pos).text);
 }
 
 function selectionTouchesCalloutHeader(doc: EditorView['state']['doc'], from: number, to: number): boolean {
   const first = doc.lineAt(from).number;
   const last = doc.lineAt(to).number;
-  for (let n = first; n <= last; n++) if (/^([ \t]*>)[ \t]?\[![^\]]+\]/.test(doc.line(n).text)) return true;
+  for (let n = first; n <= last; n++) if (parseCalloutLine(doc.line(n).text)) return true;
   return false;
 }
 
@@ -311,7 +320,7 @@ function parkCursorAfterPlan(view: EditorView, groupId: string) {
 function addPlanTaskLine(view: EditorView, groupId: string, afterTaskId?: string, options?: { focus?: boolean; title?: string }) {
   const block = planBlockById(view.state.doc, groupId);
   if (!block) return;
-  const after = afterTaskId ? block.inner.find(line => new RegExp('\\s\\^t=' + afterTaskId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$').test(line.text)) : undefined;
+  const after = afterTaskId ? block.inner.find(line => parseTaskLine(line.text)?.anchor?.taskId === afterTaskId) : undefined;
   const keepFocus = options?.focus === false;
   const title = (options?.title ?? '').replace(/[\r\n]+/g, ' ').trim();
   const line = '- [ ] ' + title;
@@ -327,8 +336,7 @@ function addPlanTaskLine(view: EditorView, groupId: string, afterTaskId?: string
 }
 
 function removePlanTaskLine(view: EditorView, taskId: string, options?: { focus?: boolean }) {
-  const pattern = new RegExp('\\s\\^t=' + taskId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$');
-  const target = scanPlanBlocks(view.state.doc).flatMap(item => item.inner).find(line => pattern.test(line.text));
+  const target = scanPlanBlocks(view.state.doc).flatMap(item => item.inner).find(line => parseTaskLine(line.text)?.anchor?.taskId === taskId);
   if (!target) return;
   const doc = view.state.doc;
   const from = target.to < doc.length ? target.from : Math.max(0, target.from - 1);
@@ -358,6 +366,24 @@ function deleteDocumentLine(view: EditorView, lineNumber: number, planOpenLine?:
   view.focus();
 }
 
+/** 光标停在隐藏的复选框/锚点前缀内时，Delete 作用于标题首字，而不是结构性前缀。 */
+function deleteTaskTitleAtPrefix(view: EditorView): boolean {
+  const selection = view.state.selection.main;
+  if (!selection.empty) return false;
+  const line = view.state.doc.lineAt(selection.head);
+  const parsed = parseTaskLine(line.text);
+  if (!parsed?.hasCheckbox || !parsed.hasAnchor || !parsed.title) return false;
+  const titleStart = line.from + parsed.titleFrom;
+  if (selection.head >= titleStart) return false;
+  const first = Array.from(parsed.title)[0] ?? '';
+  const length = Math.max(1, first.length);
+  view.dispatch({
+    changes: { from: titleStart, to: titleStart + length, insert: '' },
+    selection: EditorSelection.cursor(titleStart)
+  });
+  return true;
+}
+
 function deleteEmptyPlanTask(view: EditorView, runtime: Runtime): boolean {
   const selection = view.state.selection.main;
   if (!selection.empty) return false;
@@ -365,12 +391,9 @@ function deleteEmptyPlanTask(view: EditorView, runtime: Runtime): boolean {
   const line = doc.lineAt(selection.head);
   const plan = planBlockAt(doc, line.from);
   if (!plan || line.number <= plan.openLine || line.number >= plan.closeLine) return false;
-  const match = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]?(.*)$/.exec(line.text);
-  if (!match) return false;
-  const identity = /\s+\^t=([\w-]+)\s*$/.exec(line.text);
-  const title = match[1].replace(/(?:^|\s+)\^t=[\w-]+\s*$/, '');
-  if (title.trim()) return false;
-  if (identity) runtime.getCallbacks().markTaskDeleted?.(identity[1]);
+  const parsed = parseTaskLine(line.text);
+  if (!parsed?.hasCheckbox || parsed.title.trim()) return false;
+  if (parsed.anchor) runtime.getCallbacks().markTaskDeleted?.(parsed.anchor.taskId);
   deleteDocumentLine(view, line.number, plan.openLine);
   return true;
 }
@@ -400,12 +423,11 @@ function convertPlanToChecklistIn(view: EditorView, groupId: string, runtime: Ru
   const lines: string[] = [];
   for (const line of block.inner) {
     if (!line.text.trim()) continue;
-    const task = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[([ xX])\]\s*)?(.*)$/.exec(line.text);
-    const raw = task ? task[2] : line.text.trim();
-    const identity = /\s*\^t=([\w-]+)\s*$/.exec(raw);
-    const title = (identity ? raw.slice(0, identity.index) : raw).trim();
-    const snapshot = identity ? callbacks?.resolveTask?.(identity[1]) : undefined;
-    lines.push('- [' + (snapshot?.completed ? 'x' : ' ') + '] ' + escapePlanTitle(title));
+    const parsed = parseTaskLine(line.text);
+    const snapshot = parsed?.anchor ? callbacks.resolveTask?.(parsed.anchor.taskId) : undefined;
+    const title = parsed?.title ?? line.text.trim();
+    const checked = snapshot?.completed ?? parsed?.checkbox?.checked ?? false;
+    lines.push('- [' + (checked ? 'x' : ' ') + '] ' + escapePlanTitle(title));
   }
   replacePlanBlockRange(view, block, lines.join('\n'));
 }
@@ -429,18 +451,18 @@ function convertSelectionToPlanIn(view: EditorView) {
 }
 
 function replaceTaskIdentityIn(view: EditorView, taskId: string): string | null {
-  const target = scanPlanBlocks(view.state.doc).flatMap(block => block.inner).find(line => new RegExp('\\s\\^t=' + taskId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$').test(line.text));
+  const target = scanPlanBlocks(view.state.doc).flatMap(block => block.inner).find(line => parseTaskLine(line.text)?.anchor?.taskId === taskId);
   if (!target) return null;
-  const match = /\s\^t=[\w-]+\s*$/.exec(target.text);
-  if (!match) return null;
+  const parsed = parseTaskLine(target.text);
+  if (!parsed?.anchor) return null;
   const id = crypto.randomUUID();
-  const at = target.from + match.index + match[0].indexOf('^t=') + 3;
-  view.dispatch({ changes: { from: at, to: at + taskId.length, insert: id } });
+  const at = target.from + parsed.anchor.from + 3;
+  view.dispatch({ changes: { from: at, to: target.from + parsed.anchor.to, insert: id } });
   return id;
 }
 
 function newTaskAfterIn(view: EditorView, taskId: string) {
-  const targetBlock = scanPlanBlocks(view.state.doc).find(block => block.inner.some(line => new RegExp('\\s\\^t=' + taskId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$').test(line.text)));
+  const targetBlock = scanPlanBlocks(view.state.doc).find(block => block.inner.some(line => parseTaskLine(line.text)?.anchor?.taskId === taskId));
   if (targetBlock) addPlanTaskLine(view, targetBlock.groupId, taskId);
 }
 
@@ -509,9 +531,20 @@ interface Touch {
 }
 
 class CheckboxWidget extends WidgetType {
-  constructor(readonly checked: boolean, readonly taskId: string | null, readonly disabled: boolean, readonly markerFrom: number, readonly runtime: Runtime) { super(); }
+  constructor(
+    readonly checked: boolean,
+    readonly taskId: string | null,
+    readonly disabled: boolean,
+    readonly markerFrom: number,
+    readonly runtime: Runtime,
+    readonly titleFrom: number,
+    readonly lineFrom: number,
+    readonly lineTo: number
+  ) { super(); }
   eq(other: CheckboxWidget) {
-    return other.checked === this.checked && other.taskId === this.taskId && other.disabled === this.disabled && other.markerFrom === this.markerFrom;
+    return other.checked === this.checked && other.taskId === this.taskId && other.disabled === this.disabled &&
+      other.markerFrom === this.markerFrom && other.titleFrom === this.titleFrom &&
+      other.lineFrom === this.lineFrom && other.lineTo === this.lineTo;
   }
   toDOM(view: EditorView) {
     const box = document.createElement('input');
@@ -540,12 +573,18 @@ class CheckboxWidget extends WidgetType {
       event.preventDefault();
       event.stopPropagation();
       if (this.disabled) return;
+      const selectionInLine = view.state.selection.ranges.some(range => range.from >= this.lineFrom && range.to <= this.lineTo);
       if (this.taskId) {
         this.runtime.getCallbacks().onToggleTask?.(this.taskId, !this.checked);
-        return;
+      } else {
+        // 正文里的普通待办改源码里的勾选字符
+        view.dispatch({ changes: { from: this.markerFrom + 1, to: this.markerFrom + 2, insert: this.checked ? ' ' : 'x' } });
       }
-      // 正文里的普通待办改源码里的勾选字符
-      view.dispatch({ changes: { from: this.markerFrom + 1, to: this.markerFrom + 2, insert: this.checked ? ' ' : 'x' } });
+      // 从其它行点击复选框时把光标带进本行标题，避免随后 Delete 以旧光标合并行。
+      if (!selectionInLine) {
+        view.dispatch({ selection: EditorSelection.cursor(this.titleFrom) });
+        view.focus();
+      }
     };
     const id = this.taskId;
     box.onkeydown = id ? event => {
@@ -580,106 +619,110 @@ class HrWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
-function rewriteCalloutIcon(view: EditorView, from: number, icon: string) {
-  const doc = view.state.doc;
-  if (from > doc.length) return;
-  const line = doc.lineAt(from);
-  const match = /^([ \t]*>[ \t]?)\[!([^\]]+)\]/.exec(line.text);
-  if (!match) return;
-  const start = line.from + match[1].length;
-  const end = start + match[2].length + 3;
-  view.dispatch({ changes: { from: start, to: end, insert: `[!${icon}]` } });
+function calloutVisual(attrs: CalloutAttrs | null | undefined) {
+  const normalized = normalizeCalloutAttrs(attrs);
+  const definition = calloutDefinition(normalized.type);
+  return { attrs: normalized, definition };
 }
 
-function buildCalloutIconArea(view: EditorView, icon: string, from: number) {
-  const area = document.createElement('div');
-  area.className = 'callout-icon-area';
-  area.contentEditable = 'false';
+function toggleCalloutFold(view: EditorView, from: number) {
+  const doc = view.state.doc;
+  if (from < 0 || from > doc.length) return;
+  const line = doc.lineAt(from);
+  const callout = parseCalloutLine(line.text);
+  if (!callout?.header.fold) return;
+  const nextFold = callout.header.fold === '-' ? '+' : '-';
+  view.dispatch({
+    changes: {
+      from: line.from + callout.prefix.length,
+      to: line.to,
+      insert: formatCalloutHeader({ ...callout.header, fold: nextFold })
+    }
+  });
+  view.focus();
+}
+
+function calloutFoldButton(view: EditorView, from: number, fold: '+' | '-') {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'callout-icon';
-  button.setAttribute('aria-label', '标注图标');
-  button.setAttribute('aria-expanded', 'false');
-  button.textContent = icon;
-  let picker: HTMLElement | null = null;
-  const outside = (event: PointerEvent) => { if (!area.contains(event.target as globalThis.Node)) close(); };
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    close();
-  };
-  const close = () => {
-    if (!picker) return;
-    picker.remove();
-    picker = null;
-    button.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', outside, true);
-    document.removeEventListener('keydown', onKey, true);
-  };
-  const open = () => {
-    if (picker) return;
-    picker = document.createElement('div');
-    picker.className = 'callout-icon-picker';
-    picker.setAttribute('role', 'group');
-    picker.setAttribute('aria-label', '选择标注图标');
-    for (const choice of CALLOUT_ICONS) {
-      const option = document.createElement('button');
-      option.type = 'button';
-      option.setAttribute('aria-label', `使用图标 ${choice}`);
-      option.textContent = choice;
-      option.addEventListener('mousedown', event => { event.preventDefault(); event.stopPropagation(); });
-      option.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-        rewriteCalloutIcon(view, from, choice);
-      });
-      picker.append(option);
-    }
-    area.append(picker);
-    button.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', onKey, true);
-  };
+  button.className = 'callout-fold';
+  button.setAttribute('aria-label', fold === '-' ? '展开标注' : '折叠标注');
+  button.textContent = fold === '-' ? '▸' : '▾';
   button.addEventListener('mousedown', event => { event.preventDefault(); event.stopPropagation(); });
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    if (picker) close();
-    else open();
+    toggleCalloutFold(view, from);
   });
-  area.append(button);
-  (area as HTMLElement & { __closeCallout?: () => void }).__closeCallout = close;
-  return { area, close };
+  return button;
 }
 
-class CalloutIconWidget extends WidgetType {
-  constructor(readonly icon: string, readonly from: number) { super(); }
-  eq(other: CalloutIconWidget) { return other.icon === this.icon && other.from === this.from; }
-  toDOM(view: EditorView) { return buildCalloutIconArea(view, this.icon, this.from).area; }
-  destroy(dom: HTMLElement) { (dom as HTMLElement & { __closeCallout?: () => void }).__closeCallout?.(); }
+class CalloutHeaderWidget extends WidgetType {
+  constructor(readonly attrs: CalloutAttrs, readonly headerFrom: number) { super(); }
+  eq(other: CalloutHeaderWidget) {
+    return other.headerFrom === this.headerFrom && JSON.stringify(normalizeCalloutAttrs(other.attrs)) === JSON.stringify(normalizeCalloutAttrs(this.attrs));
+  }
+  toDOM(view: EditorView) {
+    const { attrs, definition } = calloutVisual(this.attrs);
+    const container = document.createElement('span');
+    container.className = 'cm-md-callout-header-inner';
+    container.contentEditable = 'false';
+    container.dataset.callout = attrs.type;
+    container.style.setProperty('--callout-color', definition.color);
+    const icon = document.createElement('span');
+    icon.className = 'callout-icon';
+    icon.innerHTML = calloutIconSvg(attrs.type);
+    const title = document.createElement('span');
+    title.className = 'callout-title-inner';
+    title.innerHTML = attrs.title ? renderInline(attrs.title) : escapeHtml(calloutDefaultTitle(attrs.type));
+    container.append(icon, title);
+    if (attrs.fold) container.append(calloutFoldButton(view, this.headerFrom, attrs.fold));
+    container.addEventListener('mousedown', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      view.dispatch({ selection: EditorSelection.cursor(this.headerFrom), scrollIntoView: true });
+      view.focus();
+    });
+    return container;
+  }
   ignoreEvent() { return true; }
 }
 
 class CalloutWidget extends WidgetType {
-  constructor(readonly icon: string, readonly body: string[], readonly bodyCursors: number[], readonly from: number, readonly headEnd: number) { super(); }
+  constructor(readonly attrs: CalloutAttrs, readonly body: string[], readonly bodyCursors: number[], readonly from: number, readonly headEnd: number) { super(); }
   eq(other: CalloutWidget) {
-    return other.icon === this.icon && other.from === this.from && other.headEnd === this.headEnd
-      && other.bodyCursors.length === this.bodyCursors.length && other.bodyCursors.every((pos, index) => pos === this.bodyCursors[index])
-      && other.body.length === this.body.length && other.body.every((line, index) => line === this.body[index]);
+    return JSON.stringify(normalizeCalloutAttrs(other.attrs)) === JSON.stringify(normalizeCalloutAttrs(this.attrs)) &&
+      other.from === this.from && other.headEnd === this.headEnd &&
+      other.bodyCursors.length === this.bodyCursors.length && other.bodyCursors.every((pos, index) => pos === this.bodyCursors[index]) &&
+      other.body.length === this.body.length && other.body.every((line, index) => line === this.body[index]);
   }
   toDOM(view: EditorView) {
+    const { attrs, definition } = calloutVisual(this.attrs);
     const aside = document.createElement('div');
-    aside.className = 'document-callout cm-md-callout-widget';
+    aside.className = 'document-callout callout cm-md-callout-widget';
     aside.dataset.type = 'callout';
-    aside.dataset.icon = this.icon;
+    aside.dataset.callout = attrs.type;
+    aside.style.setProperty('--callout-color', definition.color);
     aside.contentEditable = 'false';
-    const { area, close } = buildCalloutIconArea(view, this.icon, this.from);
-    (aside as HTMLElement & { __closeCallout?: () => void }).__closeCallout = close;
+    const header = document.createElement('div');
+    header.className = 'callout-title';
+    const icon = document.createElement('span');
+    icon.className = 'callout-icon';
+    icon.innerHTML = calloutIconSvg(attrs.type);
+    const title = document.createElement('span');
+    title.className = 'callout-title-inner';
+    title.innerHTML = attrs.title ? renderInline(attrs.title) : escapeHtml(calloutDefaultTitle(attrs.type));
+    header.append(icon, title);
+    if (attrs.fold) header.append(calloutFoldButton(view, this.from, attrs.fold));
+    header.addEventListener('mousedown', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      view.dispatch({ selection: EditorSelection.cursor(this.from), scrollIntoView: true });
+      view.focus();
+    });
     const body = document.createElement('div');
-    body.className = 'callout-body';
+    body.className = 'callout-content';
     const enter = (lineIndex = 0) => {
-      close();
       const cursor = this.bodyCursors[Math.min(Math.max(lineIndex, 0), Math.max(0, this.bodyCursors.length - 1))];
       if (cursor !== undefined) {
         view.dispatch({ selection: EditorSelection.cursor(cursor), scrollIntoView: true });
@@ -712,10 +755,10 @@ class CalloutWidget extends WidgetType {
       event.stopPropagation();
       enter();
     });
-    aside.append(area, body);
+    aside.append(header);
+    if (attrs.fold !== '-') aside.append(body);
     return aside;
   }
-  destroy(dom: HTMLElement) { (dom as HTMLElement & { __closeCallout?: () => void }).__closeCallout?.(); }
   ignoreEvent() { return true; }
 }
 
@@ -864,6 +907,12 @@ class ImageWidget extends WidgetType {
       frame.focus({ preventScroll: true });
     });
     frame.addEventListener('keydown', event => {
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
+        const command = key === 'z' && !event.shiftKey ? undo : redo;
+        if (command(view)) { event.preventDefault(); event.stopPropagation(); view.focus(); }
+        return;
+      }
       if ((event.key === 'Backspace' || event.key === 'Delete') && frame.classList.contains('selected')) {
         event.preventDefault(); event.stopPropagation();
         const current = view.state.doc.sliceString(this.from, this.to);
@@ -1386,7 +1435,7 @@ class TableWidget extends WidgetType {
     button.setAttribute('aria-label', axis === 'row' ? `第 ${index + 1} 行` : `第 ${index + 1} 列`);
     button.setAttribute('aria-pressed', 'false');
     button.innerHTML = '<span class="cm-md-table-grip" aria-hidden="true"></span>';
-    button.addEventListener('mousedown', event => this.startHandleDrag(event, axis, index, button));
+    button.addEventListener('pointerdown', event => this.startHandleDrag(event, axis, index, button));
     button.addEventListener('contextmenu', () => {
       // 右键列/行手柄时先选中对应的行/列，让随后弹出的表格菜单作用在这一行/列上。
       // 不拦截冒泡，DocumentEditor 仍会从这里打开表格右键菜单。
@@ -1522,16 +1571,58 @@ class TableWidget extends WidgetType {
     if (dom) dom.dropLine.style.display = 'none';
   }
 
-  startHandleDrag(event: MouseEvent, axis: TableSelectionAxis, index: number, button: HTMLButtonElement) {
-    if (event.button !== 0) return;
+  startHandleDrag(event: PointerEvent, axis: TableSelectionAxis, index: number, button: HTMLButtonElement) {
+    if (this.state.drag) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
+    const pointerId = event.pointerId;
     const wasSelected = !!this.state.selection && this.state.selection.axis === axis && this.state.selection.index === index;
     this.select(axis, index);
     try { button.focus({ preventScroll: true }); } catch { button.focus(); }
     const drag: TableDragState = { axis, from: index, wasSelected, startX: event.clientX, startY: event.clientY, active: false, insert: index };
     this.state.drag = drag;
-    const onMove = (moveEvent: MouseEvent) => {
+    let finished = false;
+    try { button.setPointerCapture(pointerId); } catch { /* 合成事件或触摸测试没有可捕获的指针 */ }
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('blur', onBlur);
+      button.removeEventListener('lostpointercapture', onLostPointerCapture);
+      try {
+        if (button.hasPointerCapture(pointerId)) button.releasePointerCapture(pointerId);
+      } catch { /* 已释放 */ }
+    };
+    const finish = (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      this.state.drag = null;
+      this.state.dom?.wrapper.classList.remove('is-dragging');
+      document.body.style.cursor = '';
+      this.hideDropLine();
+      if (commit && drag.active) {
+        const count = drag.axis === 'row' ? this.state.rows.length : this.columnCount();
+        let final = drag.insert > drag.from ? drag.insert - 1 : drag.insert;
+        final = Math.max(0, Math.min(count - 1, final));
+        if (final !== drag.from && this.view) this.moveLine(this.view, drag.axis, drag.from, final);
+      } else if (commit && !drag.active && drag.wasSelected) {
+        this.clearSelection();
+      }
+    };
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      // 鼠标已经松开但 pointerup 丢失时（例如在窗口外松开）结束拖动，避免永久卡在拖动状态。
+      if (moveEvent.pointerType === 'mouse' && (moveEvent.buttons & 1) === 0) {
+        finish(true);
+        return;
+      }
       const dx = moveEvent.clientX - drag.startX;
       const dy = moveEvent.clientY - drag.startY;
       if (!drag.active && Math.hypot(dx, dy) < 4) return;
@@ -1543,24 +1634,22 @@ class TableWidget extends WidgetType {
       moveEvent.preventDefault();
       this.updateDropTarget(drag, moveEvent.clientX, moveEvent.clientY);
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove, true);
-      window.removeEventListener('mouseup', onUp, true);
-      this.state.drag = null;
-      this.state.dom?.wrapper.classList.remove('is-dragging');
-      document.body.style.cursor = '';
-      this.hideDropLine();
-      if (drag.active) {
-        const count = drag.axis === 'row' ? this.state.rows.length : this.columnCount();
-        let final = drag.insert > drag.from ? drag.insert - 1 : drag.insert;
-        final = Math.max(0, Math.min(count - 1, final));
-        if (final !== drag.from && this.view) this.moveLine(this.view, drag.axis, drag.from, final);
-      } else if (drag.wasSelected) {
-        this.clearSelection();
-      }
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId === pointerId) finish(true);
     };
-    window.addEventListener('mousemove', onMove, true);
-    window.addEventListener('mouseup', onUp, true);
+    const onCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId === pointerId) finish(false);
+    };
+    const onBlur = () => finish(false);
+    const onLostPointerCapture = (lostEvent: PointerEvent) => {
+      if (lostEvent.pointerId === pointerId) finish(false);
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('blur', onBlur);
+    button.addEventListener('lostpointercapture', onLostPointerCapture);
   }
 
   updateDropTarget(drag: TableDragState, clientX: number, clientY: number) {
@@ -2148,28 +2237,25 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
   };
   const lineActive = (lineNo: number) => active.has(lineNo);
 
-  const processTaskLine = (lineNo: number, inPlan: boolean) => {
+  const processTaskLine = (lineNo: number, inPlan: boolean, parsed = parseTaskLine(doc.line(lineNo).text)) => {
+    if (!parsed?.hasCheckbox) return false;
     const line = doc.line(lineNo);
-    const match = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)\[([ xX])\]([ \t]?)/.exec(line.text);
-    if (!match) return false;
-    const prefixEnd = line.from + match[0].length;
-    const markerFrom = line.from + match[1].length + match[2].length + match[3].length;
-    let taskId: string | null = null;
-    const tail = line.text.slice(match[0].length);
-    const identity = /(?:^|\s+)\^t=([\w-]+)\s*$/.exec(tail);
-    if (identity) {
-      taskId = identity[1];
-      const idFrom = prefixEnd + identity.index;
+    const prefixStart = line.from + parsed.indent.length;
+    const prefixEnd = line.from + parsed.prefixEnd;
+    const checkboxFrom = line.from + parsed.checkbox!.from;
+    const taskId = parsed.anchor?.taskId ?? null;
+    if (parsed.anchor) {
+      const idFrom = line.from + parsed.titleTo;
       handled.push([idFrom, line.to]);
       // `^t=<taskId>` 是数据锚点，光标行也不显示，避免用户把字打到它后面。
       addReplace(idFrom, line.to, hiddenMark);
     }
     const snapshot = taskId ? callbacks.resolveTask?.(taskId) : undefined;
-    const checked = taskId ? snapshot?.completed ?? (match[4] !== ' ') : match[4] !== ' ';
+    const checked = taskId ? snapshot?.completed ?? parsed.checkbox!.checked : parsed.checkbox!.checked;
     const disabled = !!taskId && !snapshot;
-    handled.push([line.from, prefixEnd]);
-    const widget = new CheckboxWidget(checked, taskId, disabled, markerFrom, runtime);
-    addReplace(line.from, prefixEnd, Decoration.replace({ widget }));
+    handled.push([prefixStart, prefixEnd]);
+    const widget = new CheckboxWidget(checked, taskId, disabled, checkboxFrom, runtime, line.from + parsed.titleFrom, line.from, line.to);
+    addReplace(prefixStart, prefixEnd, Decoration.replace({ widget }));
     addClass(lineNo, 'cm-md-task-line');
     if (inPlan) { addClass(lineNo, 'cm-plan-line'); if (snapshot?.habitId) addClass(lineNo, 'cm-md-habit-line'); }
     if (checked) addClass(lineNo, 'cm-md-task-done');
@@ -2183,7 +2269,7 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
     const activeInside = lineActive(state.openLine) || lineActive(closeLine) || state.innerLines.some(lineActive);
     const fenceAttrs = parseAttrValues(state.attrs);
     if (kind === 'plan' && fenceAttrs.presentation === 'table' && !activeInside && close) {
-      const taskIds = state.innerLines.map(n => /\s\^t=([\w-]+)\s*$/.exec(doc.line(n).text)?.[1]).filter((id): id is string => !!id);
+      const taskIds = state.innerLines.map(n => parseTaskLine(doc.line(n).text)?.anchor?.taskId).filter((id): id is string => !!id);
       const widget = new PlanTableWidget(open.from, close.to, String(fenceAttrs.groupId ?? ''), fenceAttrs, taskIds, runtime.getCallbacks().unavailableTaskIds ?? [], runtime);
       addReplace(open.from, close.to, Decoration.replace({ widget, block: true }));
       handled.push([open.from, close.to]);
@@ -2323,12 +2409,19 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
     }
 
     // 引用 / 标注
-    const callout = /^([ \t]*>)[ \t]?\[!([^\]]+)\][ \t]?/.exec(text);
-    if (callout) {
+    const calloutLine = parseCalloutLine(text);
+    if (calloutLine) {
       let end = lineNo;
-      while (end + 1 <= doc.lines && /^\s*>/.test(doc.line(end + 1).text)) end++;
+      while (end + 1 <= doc.lines) {
+        const nextLine = doc.line(end + 1);
+        if (!/^[ \t]*>/.test(nextLine.text)) break;
+        if (parseCalloutLine(nextLine.text)) break;
+        end++;
+      }
       let blockActive = false;
       for (let n = lineNo; n <= end; n++) if (lineActive(n)) { blockActive = true; break; }
+      const calloutAttrs: CalloutAttrs = calloutLine.header;
+      const typeClass = `cm-md-callout-type-${calloutDefinition(calloutAttrs.type).type}`;
       if (!blockActive) {
         const bodyLines: string[] = [];
         const bodyCursors: number[] = [];
@@ -2339,18 +2432,26 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
           bodyCursors.push(bodyLine.from + prefixLength);
           bodyLines.push(bodyLine.text.slice(prefixLength));
         }
-        const widget = new CalloutWidget(callout[2] || '💡', bodyLines, bodyCursors, line.from, line.to);
+        const widget = new CalloutWidget(calloutAttrs, bodyLines, bodyCursors, line.from, line.to);
         addReplace(line.from, doc.line(end).to, Decoration.replace({ widget, block: true }));
         handled.push([line.from, doc.line(end).to]);
         blockRanges.push([line.from, doc.line(end).to]);
         lineNo = end + 1;
         continue;
       }
-      const markerEnd = line.from + callout[0].length;
-      handled.push([line.from, markerEnd]);
       addClass(lineNo, 'cm-md-callout');
       addClass(lineNo, 'cm-md-callout-head');
-      addReplace(line.from, markerEnd, Decoration.replace({ widget: new CalloutIconWidget(callout[2] || '💡', line.from) }));
+      addClass(lineNo, typeClass);
+      if (lineActive(lineNo)) {
+        // 光标进入标注名所在行时露出 `[!type] title` 源码，类型和标题可以像 Obsidian 一样直接编辑。
+        const prefixLength = calloutLine.prefix.length;
+        handled.push([line.from, line.from + prefixLength]);
+        addReplace(line.from, line.from + prefixLength, hiddenMark);
+        addClass(lineNo, 'cm-md-callout-source');
+      } else {
+        handled.push([line.from, line.to]);
+        addReplace(line.from, line.to, Decoration.replace({ widget: new CalloutHeaderWidget(calloutAttrs, line.from) }));
+      }
       for (let next = lineNo + 1; next <= end; next++) {
         const bodyLine = doc.line(next);
         const quote = /^([ \t]*>)[ \t]?/.exec(bodyLine.text);
@@ -2360,6 +2461,7 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
         }
         addClass(next, 'cm-md-callout');
         addClass(next, 'cm-md-callout-line');
+        addClass(next, typeClass);
       }
       lineNo = end + 1;
       continue;
@@ -2413,15 +2515,16 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
       continue;
     }
 
-    if (processTaskLine(lineNo, false)) { lineNo++; continue; }
+    const parsedLine = parseTaskLine(text);
+    if (processTaskLine(lineNo, false, parsedLine)) { lineNo++; continue; }
 
-    // 普通列表
-    const bullet = /^([ \t]*)([-*+])([ \t]+)/.exec(text);
-    if (bullet && !/^\s*[-*+]\s+\[[ xX]\]/.test(text)) {
-      const markerEnd = line.from + bullet[0].length;
-      handled.push([line.from, markerEnd]);
-      if (lineActive(lineNo)) addMark(line.from, markerEnd, 'cm-md-list-mark');
-      else addReplace(line.from, markerEnd, Decoration.replace({ widget: new BulletWidget() }));
+    // 普通无序列表；有序列表序号保留源码文本。
+    if (parsedLine?.hasListMarker && !parsedLine.hasCheckbox && parsedLine.markerKind === 'bullet') {
+      const markerStart = line.from + parsedLine.indent.length;
+      const markerEnd = line.from + parsedLine.prefixEnd;
+      handled.push([markerStart, markerEnd]);
+      if (lineActive(lineNo)) addMark(markerStart, markerEnd, 'cm-md-list-mark');
+      else addReplace(markerStart, markerEnd, Decoration.replace({ widget: new BulletWidget() }));
       addClass(lineNo, 'cm-md-list-line');
     }
 
@@ -2635,22 +2738,18 @@ function continueList(view: EditorView): boolean {
     view.dispatch({ changes: { from: line.to, to: line.to, insert }, selection: { anchor: line.to + insert.length }, scrollIntoView: true });
     return true;
   }
-  const match = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?(.*)$/.exec(line.text);
-  if (!match) return false;
-  const markerLength = match[0].length - match[5].length;
+  const parsed = parseTaskLine(line.text);
+  if (!parsed?.hasListMarker) return false;
+  const startOffset = parsed.titleFrom;
+  const endOffset = parsed.titleTo;
   // 行尾 ` ^t=` 是隐藏锚点：标题的末尾在锚点之前，回车/续行都按标题末尾算。
-  const suffix = / \^t=[\w-]+\s*$/.exec(line.text);
-  const endOffset = suffix ? suffix.index : line.text.length;
-  if (offset < markerLength || offset > endOffset) return false;
-  const nextMarker = () => {
-    if (match[4]) return `${match[1]}${match[2]}${match[3]}[ ] `;
-    if (/^\d/.test(match[2])) return `${match[1]}${parseInt(match[2], 10) + 1}${match[2].endsWith(')') ? ')' : '.'}${match[3]}`;
-    return `${match[1]}${match[2]}${match[3]}`;
-  };
-  const content = line.text.slice(markerLength, endOffset);
+  if (offset < startOffset || offset > endOffset) return false;
+  const marker = nextTaskLinePrefix(parsed);
+  if (!marker) return false;
+  const content = parsed.title;
   if (offset === endOffset) {
     const plan = scanPlanBlocks(state.doc).find(block => block.inner.some(item => item.number === line.number));
-    if (content.trim() === '' && !suffix) {
+    if (content.trim() === '' && !parsed.anchor) {
       if (plan) {
         const doc = state.doc;
         if (line.to < doc.length) view.dispatch({ changes: { from: line.from, to: line.to + 1, insert: '' } });
@@ -2658,17 +2757,16 @@ function continueList(view: EditorView): boolean {
         parkCursorAfterPlan(view, plan.groupId);
         return true;
       }
-      view.dispatch({ changes: { from: line.from, to: line.from + markerLength, insert: '' }, selection: { anchor: line.from + match[1].length }, scrollIntoView: true });
+      view.dispatch({ changes: { from: line.from, to: line.from + parsed.prefixEnd, insert: '' }, selection: { anchor: line.from + parsed.indent.length }, scrollIntoView: true });
       return true;
     }
-    const insert = '\n' + nextMarker();
+    const insert = '\n' + marker;
     view.dispatch({ changes: { from: line.to, to: line.to, insert }, selection: { anchor: line.to + insert.length }, scrollIntoView: true });
     return true;
   }
   // 标题中间回车：拆成两条。原行保留锚点（原事项改标题），新行带续行标记。
-  const suffixText = suffix ? suffix[0] : '';
-  const rest = line.text.slice(offset, endOffset);
-  const marker = nextMarker();
+  const suffixText = line.text.slice(parsed.titleTo);
+  const rest = content.slice(offset - startOffset);
   const insert = suffixText + '\n' + marker + rest;
   view.dispatch({
     changes: { from: main.from, to: line.to, insert },
@@ -2763,11 +2861,12 @@ function replaceSelectedLinesIn(view: EditorView, transform: (text: string, line
   if (selectionTouchesStructuredBlock(state.doc, main.from, main.to)) return false;
   const first = state.doc.lineAt(main.from).number;
   const last = state.doc.lineAt(main.to).number;
+  const allowEmpty = first === last;
   const changes: { from: number; to: number; insert: string }[] = [];
   let ordinal = 1;
   for (let n = first; n <= last; n++) {
     const line = state.doc.line(n);
-    if (!line.text.trim()) continue;
+    if (!line.text.trim() && !allowEmpty) continue;
     const next = transform(line.text, n, ordinal);
     if (next === null || next === line.text) continue;
     const change = linePrefixChange(line.text, next);
@@ -2776,7 +2875,12 @@ function replaceSelectedLinesIn(view: EditorView, transform: (text: string, line
     if (countOrdinals) ordinal++;
   }
   if (!changes.length) return false;
-  view.dispatch({ changes });
+  if (main.empty) {
+    const mapped = state.changes(changes).mapPos(main.head, 1);
+    view.dispatch({ changes, selection: EditorSelection.cursor(mapped) });
+  } else {
+    view.dispatch({ changes });
+  }
   view.focus();
   return true;
 }
@@ -2788,9 +2892,10 @@ function toggleQuoteIn(view: EditorView): boolean {
   const first = state.doc.lineAt(main.from).number;
   const last = state.doc.lineAt(main.to).number;
   const lines: string[] = [];
+  const single = first === last;
   for (let n = first; n <= last; n++) {
     const text = state.doc.line(n).text;
-    if (text.trim()) lines.push(text);
+    if (text.trim() || single) lines.push(text);
   }
   if (!lines.length) return false;
   const remove = lines.every(text => parseLinePrefix(text).quoted);
@@ -2846,29 +2951,77 @@ interface TaskSuffix { limit: number; end: number }
 function taskSuffixAt(doc: EditorView['state']['doc'], pos: number): TaskSuffix | null {
   if (pos < 0 || pos > doc.length) return null;
   const line = doc.lineAt(pos);
-  const match = / \^t=[\w-]+\s*$/.exec(line.text);
-  if (!match) return null;
-  return { limit: line.from + match.index, end: line.to };
+  const parsed = parseTaskLine(line.text);
+  if (!parsed?.anchor) return null;
+  return { limit: line.from + parsed.titleTo, end: line.to };
+}
+
+function taskAnchorState(doc: EditorView['state']['doc']) {
+  const valid = new Set<string>();
+  for (let n = 1; n <= doc.lines; n++) {
+    const text = doc.line(n).text;
+    if (!text.includes('^t=')) continue;
+    const parsed = parseTaskLine(text);
+    // 空标题时，复选框与锚点之间还需要额外保留一个空白，否则在标题起点输入会直接吞掉锚点前的空格。
+    if (parsed?.anchor && parsed.hasListMarker && parsed.hasCheckbox && parsed.titleGap.length > 0) valid.add(parsed.anchor.taskId);
+  }
+  return valid;
+}
+
+/** 只有可能动到锚点/任务前缀的事务才需要全篇扫描，纯标题输入不走昂贵的校验。 */
+function mayAffectTaskAnchor(oldDoc: EditorView['state']['doc'], transaction: Transaction) {
+  let affected = false;
+  transaction.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    if (affected) return false;
+    const removed = oldDoc.sliceString(fromA, toA);
+    if (removed.includes('\n') || inserted.toString().includes('\n')) { affected = true; return false; }
+    const first = oldDoc.lineAt(Math.min(fromA, oldDoc.length)).number;
+    const last = oldDoc.lineAt(Math.min(toA, oldDoc.length)).number;
+    for (let n = first; n <= last; n++) {
+      const line = oldDoc.line(n);
+      const parsed = parseTaskLine(line.text);
+      if (!parsed?.anchor) continue;
+      const titleFrom = line.from + parsed.titleFrom;
+      const titleTo = line.from + parsed.titleTo;
+      if (parsed.title !== '' && fromA >= titleFrom && toA <= titleTo) continue;
+      affected = true;
+      return false;
+    }
+  });
+  return affected;
 }
 
 const taskSuffixGuard = EditorState.transactionFilter.of(transaction => {
   const oldDoc = transaction.startState.doc;
   let blocked = false;
   if (transaction.docChanged) {
+    // 1. 不允许局部改坏隐藏的 `^t=` 后缀。
     transaction.changes.iterChanges((fromA, toA) => {
       if (blocked) return;
       const first = oldDoc.lineAt(Math.min(fromA, oldDoc.length)).number;
       const last = oldDoc.lineAt(Math.min(toA, oldDoc.length)).number;
       for (let n = first; n <= last; n++) {
         const line = oldDoc.line(n);
-        const match = / \^t=[\w-]+\s*$/.exec(line.text);
-        if (!match) continue;
-        const limit = line.from + match.index;
+        const parsed = parseTaskLine(line.text);
+        if (!parsed?.anchor) continue;
+        const limit = line.from + parsed.titleTo;
         const overlapsSuffix = fromA < line.to && toA > limit;
         const coversWholeSuffix = fromA <= limit && toA >= line.to;
         if (overlapsSuffix && !coversWholeSuffix) { blocked = true; return; }
       }
     });
+    // 2. 删除复选框/列表符号/行合并等结构编辑不能让已有锚点变成藏在标题里的裸文本。
+    if (!blocked && mayAffectTaskAnchor(oldDoc, transaction)) {
+      const before = taskAnchorState(oldDoc);
+      if (before.size) {
+        const after = taskAnchorState(transaction.newDoc);
+        const newText = transaction.newDoc.toString();
+        for (const id of before) {
+          // 用子串而非带边界的正则：行合并后旧锚点可能紧跟 `-`、标题文字等，不能因此漏判。
+          if (!after.has(id) && newText.includes(`^t=${id}`)) { blocked = true; break; }
+        }
+      }
+    }
   }
   if (blocked) return [];
   if (!transaction.selection) return transaction;
@@ -2954,7 +3107,7 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
       keymap.of([
         { key: 'Enter', run: continueList },
         { key: 'Backspace', run: view => deleteEmptyPlanTask(view, current) },
-        { key: 'Delete', run: view => deleteEmptyPlanTask(view, current) },
+        { key: 'Delete', run: view => deleteTaskTitleAtPrefix(view) || deleteEmptyPlanTask(view, current) },
         { key: 'Mod-b', run: view => applyInlineFormat(view, 'bold') },
         { key: 'Mod-i', run: view => applyInlineFormat(view, 'italic') },
         { key: 'Mod-Shift-h', run: view => applyInlineFormat(view, 'highlight') },
@@ -2966,12 +3119,39 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         mousedown(event, view) {
           if (event.button !== 0 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
           const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.cm-line') : null;
-          if (!target || (target.textContent ?? '').trim() !== '') return false;
+          if (!target) return false;
           try {
-            // 空白行（尤其是表格部件前后的空白行）用坐标反查会落到相邻表格并被自动挪到表尾；
-            // 空行本身没有内容，直接用 DOM 行节点定位。
             const pos = view.posAtDOM(target, 0);
-            if (typeof pos !== 'number') return false;
+            if (typeof pos === 'number') {
+              const line = view.state.doc.lineAt(pos);
+              const parsed = parseTaskLine(line.text);
+              if (parsed?.hasCheckbox) {
+                const box = target.querySelector<HTMLElement>('.cm-md-checkbox-wrap');
+                const input = box?.querySelector<HTMLInputElement>('.cm-md-checkbox') ?? null;
+                if (event.target === input) return false;
+                if (box && event.target instanceof Node && box.contains(event.target)) {
+                  // 点击复选框外圈的留白时，原生控件不会切换；交给默认点击会把光标放到整行行首。
+                  event.preventDefault();
+                  view.dispatch({ selection: { anchor: line.from + parsed.titleFrom } });
+                  view.focus();
+                  return true;
+                }
+                const rect = box?.getBoundingClientRect();
+                // 点在复选框左侧/空白行左侧时，把光标落到标题起点。否则后续 Delete 会从结构前缀开始，
+                // 把一整行待办（或计划事项）与上一行合并。
+                if (rect && (event.clientX <= rect.right || parsed.title === '')) {
+                  event.preventDefault();
+                  view.dispatch({ selection: { anchor: line.from + parsed.titleFrom } });
+                  view.focus();
+                  return true;
+                }
+              }
+            }
+            if ((target.textContent ?? '').trim() !== '') return false;
+            // 空白行（尤其是表格部件前后的空白行）用坐标反查会落到相邻表格并被自动挪到表尾；
+            // 空行本身没有内容，直接用 DOM 行节点定位。注意空标题任务行也没有可见文本，
+            // 它的源码却非空，不能按空行抢走鼠标定位。
+            if (typeof pos !== 'number' || view.state.doc.lineAt(pos).text !== '') return false;
             event.preventDefault();
             view.dispatch({ selection: { anchor: pos } });
             view.focus();
@@ -3166,20 +3346,16 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         }
         const main = view.state.selection.main;
         const line = view.state.doc.lineAt(main.from);
-        const taskMatch = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]?/.exec(line.text);
+        const parsed = parseTaskLine(line.text);
         const plan = planBlockAt(view.state.doc, main.from);
-        let taskId: string | null = null;
-        if (taskMatch) {
-          const identity = /\s+\^t=([\w-]+)\s*$/.exec(line.text);
-          if (identity) taskId = identity[1];
-        }
+        const taskId = parsed?.hasCheckbox ? parsed.anchor?.taskId ?? null : null;
         return {
           taskId,
           inPlan: !!plan,
           groupId: plan?.groupId ?? null,
           isHabit: taskId ? !!current.getCallbacks().resolveTask?.(taskId)?.habitId : false,
           planPresentation: plan?.presentation === 'table' ? 'table' : 'todo',
-          planTaskCount: plan ? plan.inner.filter(item => /\s\^t=[\w-]+\s*$/.test(item.text)).length : 0,
+          planTaskCount: plan ? plan.inner.filter(item => !!parseTaskLine(item.text)?.anchor).length : 0,
           lineText: line.text,
           hasSelection: !main.empty,
           surface: 'document',
@@ -3206,8 +3382,10 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
           const parsed = planTaskSourceLine(item.text);
           if (!parsed) continue;
           const title = titles.get(parsed.taskId);
-          if (title === undefined || title === parsed.title) continue;
-          changes.push({ from: item.from + parsed.titleStart, to: item.from + parsed.titleEnd, insert: title.replace(/\r?\n/g, '<br/>') });
+          if (title === undefined) continue;
+          if (title === parsed.title && parsed.hasCheckbox) continue;
+          const next = replacePlanTaskTitle(parsed, title);
+          if (next !== item.text) changes.push({ from: item.from, to: item.to, insert: next });
         }
         if (!changes.length) return;
         current.silent = true;
@@ -3215,7 +3393,11 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
           view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
         } finally { current.silent = false; }
       },
-      hasPendingPlanDraft: () => scanPlanBlocks(getView().state.doc).some(block => block.inner.some(line => line.text.trim() !== '' && !/\s+\^t=[\w-]+\s*$/.test(line.text))),
+      hasPendingPlanDraft: () => scanPlanBlocks(getView().state.doc).some(block => block.inner.some(line => {
+        const info = planTaskLineInfo(line.text);
+        // 空的新事项行只是输入占位，不是待保存内容；否则自动保存后永远不会清掉草稿。
+        return info.title !== '' && !info.taskId;
+      })),
       isComposing: () => {
         const view = getView();
         return !!view.composing || !!current.activeTable?.state.composing;
@@ -3245,7 +3427,7 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         if (lineElement && !(lineElement.textContent ?? '').trim()) {
           try {
             const domPos = view.posAtDOM(lineElement, 0);
-            if (typeof domPos === 'number') pos = domPos;
+            if (typeof domPos === 'number' && view.state.doc.lineAt(domPos).text === '') pos = domPos;
           } catch { /* 使用坐标反查 */ }
         } else if (pos === null && target instanceof Node) {
           try { pos = view.posAtDOM(target, 0); } catch { pos = null; }
@@ -3262,8 +3444,8 @@ export function TextEditor({ documentId, initial, onChange, onSave, taskRevision
         const plan = planBlockAt(view.state.doc, main.from);
         if (plan && (plan.openLine === line.number || plan.closeLine === line.number)) { deletePlanBlockIn(view, plan.groupId); return; }
         if (plan) {
-          const identity = /\s+\^t=([\w-]+)\s*$/.exec(line.text);
-          if (identity) current.getCallbacks().markTaskDeleted?.(identity[1]);
+          const taskId = parseTaskLine(line.text)?.anchor?.taskId;
+          if (taskId) current.getCallbacks().markTaskDeleted?.(taskId);
         }
         deleteDocumentLine(view, line.number, plan?.openLine);
       }
@@ -3341,7 +3523,7 @@ async function insertImagesInto(view: EditorView, files: File[], position: numbe
 function anchorTaskLines(view: EditorView, tasks: { taskId: string; title: string }[], runtime: Runtime) {
   if (!tasks.length) return;
   const lines = scanPlanBlocks(view.state.doc).flatMap(block => block.inner);
-  const anchored = new Set(lines.map(line => /\^t=([\w-]+)\s*$/.exec(line.text)?.[1]));
+  const anchored = new Set(lines.map(line => parseTaskLine(line.text)?.anchor?.taskId).filter((id): id is string => !!id));
   const byTitle = new Map<string, string[]>();
   // 逆序入栈，按文档顺序逐个消费同名草稿。已有锚点的改名事项不能再次分配。
   for (let i = tasks.length - 1; i >= 0; i--) {
@@ -3353,8 +3535,9 @@ function anchorTaskLines(view: EditorView, tasks: { taskId: string; title: strin
   }
   const changes: { from: number; to: number; insert: string }[] = [];
   for (const line of lines) {
-    if (/\^t=[\w-]+\s*$/.test(line.text)) continue;
-    const title = line.text.trim().replace(/^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s*)?/, '').replaceAll('<br/>', '\n');
+    const parsed = parseTaskLine(line.text);
+    if (!parsed || parsed.hasAnchor) continue;
+    const title = parsed.title.replaceAll('<br/>', '\n');
     const taskId = byTitle.get(title)?.pop();
     if (!taskId) continue;
     changes.push({ from: line.to, to: line.to, insert: ` ^t=${taskId}` });

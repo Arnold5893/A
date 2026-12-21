@@ -150,6 +150,24 @@ test('行内命令按语义切换，不产生交叉标记，引用内多行粘�
     await page.getByRole('menu', { name: '段落设置', exact: true }).getByRole('menuitem', { name: '2级标题', exact: true }).click();
     await expect.poll(() => docText(body)).toBe('- ## 项目');
 
+    // 空白行上直接执行列表/标题/引用命令，光标必须落进新前缀之后，随后输入才能生效。
+    for (const [command, expected] of [
+      ['无序列表', '- 项'],
+      ['有序列表', '1. 项'],
+      ['任务列表', '- [ ] 项'],
+      ['2级标题', '## 项'],
+      ['引用', '> 项']
+    ] as const) {
+      await resetDoc(body, '', 0);
+      const blank = body.locator('.cm-line').last();
+      const box = (await blank.boundingBox())!;
+      await page.mouse.click(box.x + 20, box.y + box.height / 2, { button: 'right' });
+      await page.getByRole('menuitem', { name: '段落设置', exact: true }).hover();
+      await page.getByRole('menu', { name: '段落设置', exact: true }).getByRole('menuitem', { name: command, exact: true }).click();
+      await page.keyboard.type('项');
+      await expect.poll(() => docText(body)).toBe(expected);
+    }
+
     const clipboardBefore = await app.evaluate(({ clipboard }) => clipboard.readText());
     try {
       await resetDoc(body, '> 引用', 4);

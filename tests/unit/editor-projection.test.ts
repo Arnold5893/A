@@ -39,7 +39,7 @@ describe('编辑器文本投影', () => {
       paragraph(text('**原样星号** 与 == 单个等号 与 <br> 字面量'), text('含竖线 | 与反斜杠 \\ 的文字')),
       paragraph(),
       { type: 'blockquote', content: [paragraph(text('引用第一段')), paragraph(text('引用第二段'))] },
-      { type: 'callout', attrs: { icon: '💡' }, content: [paragraph(text('标注内容'))] },
+      { type: 'callout', attrs: { type: 'tip' }, content: [paragraph(text('标注内容'))] },
       { type: 'codeBlock', attrs: { language: 'ts' }, content: [{ type: 'text', text: 'const a = 1;\nconst b = 2;' }] },
       { type: 'horizontalRule' },
       { type: 'bulletList', content: [{ type: 'listItem', content: [paragraph(text('第一项'))] }, { type: 'listItem', content: [paragraph(text('第二项')), paragraph(text('第二项的第二段'))] }] },

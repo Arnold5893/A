@@ -113,7 +113,7 @@ export function TextContextMenu({ point, onClose, api, isPlan, table, onTableAct
         {!table && !restricted && !info.insertBlocked && <HoverSubmenu label="插入" icon={<Plus size={17} />} itemRole="menuitem">
           {isPlan && <>{item('计划框', <ListTodo size={17} />, insertPlan)}{info.hasSelection && item('转为计划框', <ListTodo size={17} />, () => api.convertSelectionToPlan())}<div className="separator" /></>}
           {item('图片', <Image size={17} />, onPickImage)}
-          {item('标注', <MessageSquare size={17} />, () => api.insertSnippet('> [!💡]\n> \n'))}
+          {item('标注', <MessageSquare size={17} />, () => api.insertSnippet('> [!note]\n> '))}
           {item('表格', <Table size={17} />, () => api.insertSnippet('|  |  |\n| --- | --- |\n|  |  |', 2))}
           {item('代码块', <Code size={17} />, () => api.insertSnippet('```\n\n```', 4))}
           {item('分割线', <Minus size={17} />, () => api.insertSnippet('---'))}

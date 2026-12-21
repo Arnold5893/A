@@ -1,5 +1,6 @@
 import type { EditorNode, TaskDTO } from '../contracts/index.js';
 import { isImageWidth } from '../contracts/images.js';
+import { formatCalloutHeader } from './callout.js';
 const cell=(text:string)=>text.replaceAll('|','\\|').replaceAll('\n','<br>');
 /** 纯文本导出时转义 Markdown 语义字符，保证再次导入后仍是原文。 */
 const escapeText=(text:string)=>text.replace(/[\\`*_\[\]<>~&]/g,ch=>'\\'+ch).replace(/==/g,'\\=\\=').replace(/^([ \t]*)([#>+\-=])/gm,'$1\\$2').replace(/^([ \t]*)(\d{1,9})([.)])/gm,'$1$2\\$3');
@@ -17,7 +18,7 @@ export function documentMarkdown(node:EditorNode,tasks:Map<string,TaskDTO>,depth
  if(node.type==='heading')return '#'.repeat(Number(node.attrs?.level)||1)+' '+children()+'\n\n';
  if(node.type==='paragraph')return children()+'\n\n';
  if(node.type==='blockquote')return children().trim().split('\n').map(line=>'> '+line).join('\n')+'\n\n';
- if(node.type==='callout')return '> [!callout] '+String(node.attrs?.icon??'💡').replaceAll('\n','')+'\n'+children().trim().split('\n').map(line=>'> '+line).join('\n')+'\n\n';
+ if(node.type==='callout')return '> '+formatCalloutHeader(node.attrs)+'\n'+children().trim().split('\n').map(line=>'> '+line).join('\n')+'\n\n';
  if(node.type==='codeBlock')return '\`\`\`'+String(node.attrs?.language??'')+'\n'+plainText(node)+'\n\`\`\`\n\n';
  if(node.type==='horizontalRule')return '---\n\n';
  if(node.type==='image'){const title=typeof node.attrs?.title==='string'&&node.attrs.title?' title="'+htmlAttribute(node.attrs.title)+'"':'';return isImageWidth(node.attrs?.width)?'<img src="'+htmlAttribute(node.attrs?.src)+'" alt="'+htmlAttribute(node.attrs?.alt)+'"'+title+' width="'+node.attrs.width+'" />\n\n':'!['+String(node.attrs?.alt??'').replaceAll('\\','\\\\').replaceAll('[','\\[').replaceAll(']','\\]').replaceAll('\n',' ')+']('+String(node.attrs?.src??'')+(typeof node.attrs?.title==='string'&&node.attrs.title?' "'+String(node.attrs.title).replaceAll('\\','\\\\').replaceAll('"','\\"').replace(/\r?\n/g,' ')+'"':'')+')\n\n';}

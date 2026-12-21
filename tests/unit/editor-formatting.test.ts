@@ -15,10 +15,11 @@ describe('编辑器标注与文本格式的保存和导出',()=>{
     const result=convertMarkdown(documentMarkdown(content,new Map()));
     expect(result.warnings).toEqual([]);expect(validateContent(result.content)).toEqual(content);
   });
-  it('标注保留图标和富文本正文，并过滤无关属性',()=>{
-    const content=validateContent({type:'doc',content:[{type:'callout',attrs:{icon:'📌',onerror:'不允许'},content:[{type:'paragraph',content:[{type:'text',text:'请记住',marks:[{type:'highlight'}]}]},{type:'heading',attrs:{level:6},content:[{type:'text',text:'小标题'}]}]}]});
-    expect(content.content?.[0].attrs).toEqual({icon:'📌'});
+  it('标注保留类型、标题、折叠与富文本正文，并过滤无关属性',()=>{
+    const content=validateContent({type:'doc',content:[{type:'callout',attrs:{type:'warning',title:'注意',fold:'-',onerror:'不允许'},content:[{type:'paragraph',content:[{type:'text',text:'请记住',marks:[{type:'highlight'}]}]},{type:'heading',attrs:{level:6},content:[{type:'text',text:'小标题'}]}]}]});
+    expect(content.content?.[0].attrs).toEqual({type:'warning',title:'注意',fold:'-'});
     const result=convertMarkdown(documentMarkdown(content,new Map()));expect(result.warnings).toEqual([]);expect(validateContent(result.content,true)).toEqual(content);
+    expect(validateContent({type:'doc',content:[{type:'callout',attrs:{icon:'📌'}}]}).content?.[0].attrs).toEqual({type:'note'});
   });
   it('空标注导出重读后仍有可编辑段落',()=>{
     const content=validateContent({type:'doc',content:[{type:'callout',content:[{type:'paragraph'}]}]});

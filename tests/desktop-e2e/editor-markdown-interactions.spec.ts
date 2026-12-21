@@ -125,6 +125,22 @@ test('内联 Markdown、光标移动与列表/任务连续输入', async () => {
     await page.keyboard.type('back');
     await expect.poll(() => docText(body)).toBe('- [ ] one\n- [ ] two\nback');
 
+    // 复选框后没有空格、空复选框和有序任务也使用同一套续行语义。
+    await resetDoc(body, '- [ ]1', 6);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('x');
+    await expect.poll(() => docText(body)).toBe('- [ ]1\n- [ ] x');
+
+    await resetDoc(body, '- [ ]', 5);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('x');
+    await expect.poll(() => docText(body)).toBe('x');
+
+    await resetDoc(body, '1. [ ] a', 8);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('b');
+    await expect.poll(() => docText(body)).toBe('1. [ ] a\n2. [ ] b');
+
     await resetDoc(body, '  - a', 5);
     await page.keyboard.press('Enter');
     await page.keyboard.type('b');
@@ -202,6 +218,50 @@ test('表格创建、单元格导航、右键菜单与多表格隔离', async ()
     await page.getByRole('menu', { name: '表格', exact: true }).getByRole('menuitem', { name: '居中对齐', exact: true }).click();
     await expect.poll(() => docText(body)).toBe('| A | B |\n| :---: | --- |\n| C | D |\n');
 
+    // 行/列手柄拖动重排；即使当前有单元格正在编辑，也应能拖动。
+    const draggable = '| A | B |\n| --- | --- |\n| C | D |\n| E | F |\n';
+    await resetDoc(body, draggable, 0);
+    await page.locator('.cm-md-table-cell').first().click();
+    await page.waitForTimeout(80);
+    const rowHandle = page.locator('.cm-md-table-row-handle').nth(1);
+    const rowBox = (await rowHandle.boundingBox())!;
+    await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
+    await page.waitForTimeout(450);
+    await expect(rowHandle).not.toHaveAttribute('title');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.mouse.down();
+    const lastRowBox = (await page.locator('.cm-md-table-widget tbody tr').last().boundingBox())!;
+    await page.mouse.move(lastRowBox.x + lastRowBox.width / 2, lastRowBox.y + lastRowBox.height - 2, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => docText(body)).toBe('| A | B |\n| --- | --- |\n| E | F |\n| C | D |\n');
+
+    await resetDoc(body, draggable, 0);
+    await page.locator('.cm-md-table-cell').first().click();
+    await page.waitForTimeout(80);
+    const colHandle = page.locator('.cm-md-table-col-handle').nth(0);
+    const colBox = (await colHandle.boundingBox())!;
+    await page.mouse.move(colBox.x + colBox.width / 2, colBox.y + colBox.height / 2);
+    await page.mouse.down();
+    const lastHeadBox = (await page.locator('.cm-md-table-widget thead th').last().boundingBox())!;
+    await page.mouse.move(lastHeadBox.x + lastHeadBox.width - 2, lastHeadBox.y + lastHeadBox.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => docText(body)).toBe('| B | A |\n| --- | --- |\n| D | C |\n| F | E |\n');
+
+    // 触摸/触控笔拖动也走 Pointer Events，而不是只在鼠标事件下可用。
+    await resetDoc(body, draggable, 0);
+    await expect(page.locator('.cm-md-table-widget')).toHaveCount(1);
+    const rowBoxTouch = (await page.locator('.cm-md-table-row-handle').nth(1).boundingBox())!;
+    const rowTargetTouch = (await page.locator('.cm-md-table-widget tbody tr').last().boundingBox())!;
+    const touchX = rowBoxTouch.x + rowBoxTouch.width / 2;
+    const touchY = rowBoxTouch.y + rowBoxTouch.height / 2;
+    const client = await page.context().newCDPSession(page);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touchX, y: touchY, id: 1 }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: touchX, y: touchY + 10, id: 1 }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: touchX, y: rowTargetTouch.y + rowTargetTouch.height - 2, id: 1 }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(() => docText(body)).toBe('| A | B |\n| --- | --- |\n| E | F |\n| C | D |\n');
+    await client.detach();
+
     // 转义竖线在编辑后保留。
     await resetDoc(body, '| a \\| b | c |\n| --- | --- |\n| d | e |\n', 0);
     await page.locator('.cm-md-table-cell').first().click();
@@ -227,20 +287,58 @@ test('标注、代码块、图片与查找替换', async () => {
   const ctx = await freshDocument();
   try {
     const { page, body } = ctx;
-    const calloutDoc = '> [!💡] tip\n> line1\n> line2\n\nafter';
+    // 从空白行右键插入标注后，光标应直接进入正文，而不是停在标注块外。
+    await resetDoc(body, '段首\n', 3);
+    const blank = body.locator('.cm-line').last();
+    const blankBox = (await blank.boundingBox())!;
+    await page.mouse.click(blankBox.x + 20, blankBox.y + blankBox.height / 2, { button: 'right' });
+    await page.getByRole('menuitem', { name: '插入', exact: true }).hover();
+    await page.getByRole('menu', { name: '插入', exact: true }).getByRole('menuitem', { name: '标注', exact: true }).click();
+    await page.keyboard.type('插入正文');
+    await expect.poll(() => docText(body)).toContain('> [!note]\n> 插入正文');
+    await page.locator('.cm-line').filter({ hasText: '段首' }).click();
+    const insertedCallout = page.locator('.cm-md-callout-widget');
+    await expect(insertedCallout).toHaveCount(1);
+    await expect(insertedCallout.locator('.callout-title-inner')).toHaveText('Note');
+    await expect(insertedCallout.locator('.callout-content')).toContainText('插入正文');
+
+    const calloutDoc = '> [!tip]\n> line1\n> line2\n\nafter';
     await resetDoc(body, calloutDoc, calloutDoc.length);
     await expect(page.locator('.cm-md-callout-widget')).toHaveCount(1);
-    const paragraphs = page.locator('.callout-body p');
+    await expect(page.locator('.cm-md-callout-widget .callout-title-inner')).toHaveText('Tip');
+    const paragraphs = page.locator('.cm-md-callout-widget .callout-content p');
     await expect(paragraphs).toHaveCount(2);
     await paragraphs.nth(1).click();
     await page.keyboard.type('X');
-    await expect.poll(() => docText(body)).toBe('> [!💡] tip\n> line1\n> Xline2\n\nafter');
+    await expect.poll(() => docText(body)).toBe('> [!tip]\n> line1\n> Xline2\n\nafter');
 
-    const calloutIconDoc = '> [!💡] tip\n> body\n\nafter';
-    await resetDoc(body, calloutIconDoc, calloutIconDoc.length);
-    await page.locator('.callout-icon').click();
-    await page.getByRole('button', { name: '使用图标 📌', exact: true }).click();
-    await expect.poll(() => docText(body)).toContain('[!📌]');
+    // 点击标注头部露出 `[!type] title` 源码后可直接编辑类型。
+    const calloutHeaderDoc = '> [!tip] 自定义标题\n> body\n\nafter';
+    await resetDoc(body, calloutHeaderDoc, calloutHeaderDoc.length);
+    await page.locator('.cm-md-callout-widget .callout-title').click();
+    await expect(page.locator('.cm-md-callout-source')).toHaveCount(1);
+    const calloutSource = await docText(body);
+    const typeStart = calloutSource.indexOf('tip');
+    await body.evaluate((el, start) => {
+      const view = (el as CMElement).cmTile.root.view;
+      view.dispatch({ selection: { anchor: start, head: start + 3 } });
+      view.focus();
+    }, typeStart);
+    await page.keyboard.type('warning');
+    await expect.poll(() => docText(body)).toContain('[!warning] 自定义标题');
+    await page.locator('.cm-line').filter({ hasText: 'after' }).click();
+    await expect(page.locator('.cm-md-callout-widget')).toHaveAttribute('data-callout', 'warning');
+    await expect(page.locator('.callout-icon-picker')).toHaveCount(0);
+
+    // `+` / `-` 折叠标记在渲染态可切换，并写回源文本。
+    const foldedDoc = '> [!tip]- 折叠标题\n> 折叠正文\n\nafter';
+    await resetDoc(body, foldedDoc, foldedDoc.length);
+    await expect(page.locator('.cm-md-callout-widget .callout-content')).toHaveCount(0);
+    const foldButton = page.locator('.cm-md-callout-widget .callout-fold');
+    await expect(foldButton).toHaveAttribute('aria-label', '展开标注');
+    await foldButton.click();
+    await expect.poll(() => docText(body)).toContain('> [!tip]+ 折叠标题');
+    await expect(page.locator('.cm-md-callout-widget .callout-content')).toHaveCount(1);
 
     // 代码块显示为部件，点击后进入源码编辑，离开后重新渲染。
     const codeDoc = 'before\n\n```js\nconst x = 1\n```\n\nafter';

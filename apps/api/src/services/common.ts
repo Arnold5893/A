@@ -1,6 +1,7 @@
 import type { Tx } from '../db/index.js';
 import type { EditorNode, Json } from '../../../../packages/contracts/index.js';
 import { isImageSource, isImageWidth } from '../../../../packages/contracts/images.js';
+import { normalizeCalloutAttrs } from '../../../../packages/editor/callout.js';
 export class AppError extends Error { constructor(public status: number, public code: string, message: string) { super(message); } }
 export function fail(code: string, message: string, status = 400): never { throw new AppError(status, code, message); }
 export async function ownedNode(tx: Tx, ownerId: string, id: string, allowDeleted = false) {
@@ -37,7 +38,10 @@ export function validateContent(value: unknown, imported = false): EditorNode {
     const attrs = { ...n.attrs };
     if(n.type==='callout'){
       for(const key of Object.keys(attrs))delete attrs[key];
-      attrs.icon=typeof n.attrs?.icon==='string'?n.attrs.icon.replace(/[\r\n]/g,'').slice(0,32)||'💡':'💡';
+      const normalized=normalizeCalloutAttrs(n.attrs);
+      attrs.type=normalized.type;
+      if(normalized.title)attrs.title=normalized.title.slice(0,1000);
+      if(normalized.fold)attrs.fold=normalized.fold;
     }
     if (n.type === 'image') {
       if (!isImageSource(attrs.src) || n.content?.length || n.text !== undefined) fail('BAD_IMAGE', '图片格式或大小不合法');

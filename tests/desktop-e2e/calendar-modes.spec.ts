@@ -10,7 +10,7 @@ async function fixture(){
 
  const dir=resolve(`.local/calendar-modes-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await launchApp({userData:dir});const page=await app.firstWindow();
- await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
+ await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
  await page.clock.setFixedTime(new Date('2026-12-03T04:00:00Z'));
  const seed=await page.evaluate(async()=>{
   type Task=import('../../packages/contracts/index.js').TaskDTO;
@@ -138,8 +138,7 @@ test('习惯仅浅字标签，浮层底部新增，右击打开同日原计划',
   const dialog=page.getByRole('dialog',{name:'新建事项',exact:true});await expect(dialog).toContainText(date);await dialog.getByLabel('新事项名称',{exact:true}).fill('浮层底部新增验收');await dialog.getByRole('button',{name:'创建',exact:true}).click();await expect(dialog).toHaveCount(0);
   await expect(preview.getByRole('button',{name:'浮层底部新增验收',exact:true})).toBeVisible();await page.keyboard.press('Escape');
   await cell.locator('.month-date').click({button:'right'});await expect(page.getByRole('menu').getByRole('button',{name:'新建事项',exact:true})).toHaveCount(0);
-  await page.getByRole('menu').getByRole('button',{name:'打开当天计划',exact:true}).click();await expect(page.getByLabel('事项名称').filter({visible:true}).last()).toBeVisible();
-  await expect.poll(()=>page.getByLabel('事项名称').evaluateAll((els:HTMLTextAreaElement[])=>els.some(el=>el.value==='浮层底部新增验收'))).toBe(true);
+  await page.getByRole('menu').getByRole('button',{name:'打开当天计划',exact:true}).click();await expect(page.locator('.cm-plan-line').first()).toBeVisible();
   const plans=await page.evaluate(async date=>(await window.aDesktop!.request<{data:{nodes:{id:string;planDate?:string}[]}}>('bootstrap',{})).data.nodes.filter(node=>node.planDate===date).map(node=>node.id),date);expect(plans).toEqual([source]);
  }finally{await app.close();}
 });

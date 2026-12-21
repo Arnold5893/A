@@ -1,5 +1,10 @@
 import type { EditorNode, Json } from '../contracts/index.js';
 import { escapeInlineLiteral, serializeInlineMarkdown, type InlineStyleSpan } from './inline-markdown.js';
+import { formatCalloutHeader, parseCalloutHeader } from './callout.js';
+import { planTaskLineInfo, planTaskSourceLine, replacePlanTaskTitle } from './task-line.js';
+
+export { planTaskLineInfo, planTaskSourceLine, replacePlanTaskTitle, parseTaskLine, nextTaskLinePrefix } from './task-line.js';
+export type { PlanTaskLineInfo, PlanTaskSourceLine, TaskLineParts, ListMarkerKind } from './task-line.js';
 
 /**
  * 编辑器文本投影：EditorNode 树 ⇄ Markdown 源文本。
@@ -10,7 +15,7 @@ import { escapeInlineLiteral, serializeInlineMarkdown, type InlineStyleSpan } fr
  * 保留数据库身份。这些不追求外部工具可读——投影只活在内存里，存储仍是 JSON。
  *
  * 语法：一行即一个块，空行即空段落，块之间不需要空行。
- *   # 标题   > 引用   > [!图标] 标注   ``` 代码   --- 分割线
+ *   # 标题   > 引用   > [!类型] 标注标题   ``` 代码   --- 分割线
  *   - 无序   1. 有序   - [x] 待办（可带 ^t=id）
  *   ![替代文字](地址){width=320}
  *   | 表格 |           单元格内 <br> 分隔段落
@@ -43,36 +48,6 @@ export function withoutMarkdownSource<T extends EditorNode>(node: T): T {
   const attrs = { ...node.attrs };
   delete attrs[MARKDOWN_SOURCE_ATTR];
   return { ...node, attrs: Object.keys(attrs).length ? attrs : undefined };
-}
-
-export interface PlanTaskSourceLine {
-  taskId: string;
-  title: string;
-  checked: boolean;
-  /** 整行替换标题时的字符范围；包含标题后、锚点前的空白。 */
-  titleStart: number;
-  titleEnd: number;
-  /** 同一行的来源文本，便于调用方做偏移编辑。 */
-  text: string;
-}
-
-/**
- * 计划框内 `- [ ] 标题 ^t=<taskId>` 的行解析。任务标题在源文本里是任务数据库的可编辑缓存，
- * 真正的任务身份是 taskId；所有需要读取或重写标题的地方都走这里，避免几套正则各写一遍。
- */
-export function planTaskSourceLine(text: string): PlanTaskSourceLine | null {
-  const identity = /\s+\^t=([\w-]+)\s*$/.exec(text);
-  if (!identity) return null;
-  const before = text.slice(0, identity.index);
-  const marker = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[([ xX])\]\s+)?/.exec(before);
-  const titleStart = marker?.[0].length ?? 0;
-  const title = before.slice(titleStart).trimEnd();
-  return { taskId: identity[1], title, checked: marker?.[1] !== undefined && marker[1] !== ' ', titleStart, titleEnd: before.length, text };
-}
-
-export function replacePlanTaskTitle(line: PlanTaskSourceLine, title: string): string {
-  const encoded = title.replace(/\r?\n/g, '<br/>');
-  return line.text.slice(0, line.titleStart) + encoded + line.text.slice(line.titleEnd);
 }
 
 function planLineIndices(lines: string[]): number[] {
@@ -115,7 +90,9 @@ export function reconcilePlanTaskTitles(source: string, titles: ReadonlyMap<stri
     const parsed = planTaskSourceLine(lines[index]);
     if (!parsed) continue;
     const title = titles.get(parsed.taskId);
-    if (title === undefined || title === parsed.title) continue;
+    if (title === undefined) continue;
+    // 标题一致时保留用户原始空白；只有缺复选框这类结构损坏才需要重写。
+    if (title === parsed.title && parsed.hasCheckbox) continue;
     lines[index] = replacePlanTaskTitle(parsed, title);
     changed = true;
   }
@@ -315,6 +292,11 @@ function quote(body: string[], prefix: string): string[] {
   return body.map(line => (isBlank(line) ? prefix : prefix + ' ' + line));
 }
 
+function unquoteLine(line: string): string | null {
+  const match = /^[ \t]*>[ \t]?(.*)$/.exec(line);
+  return match ? match[1] : null;
+}
+
 /** 段落首字符若会被读成块标记，加一个反斜杠保护，避免文本被解析成结构。 */
 const guard = (text: string) => (/^([-+>|#!]|\*(?=\s|$)|\d{1,9}[.)]|:::|`{3}|~{3}|---+)/.test(text) ? '\\' + text : text);
 
@@ -328,7 +310,7 @@ function block(node: EditorNode, options?: TextProjectionOptions): string[] {
       return ['```' + String(node.attrs?.language ?? ''), ...body.split('\n'), '```'];
     }
     case 'blockquote': return quote(blocks(node.content, options), '>');
-    case 'callout': return ['> [!' + String(node.attrs?.icon ?? '💡').replaceAll('\n', ' ') + ']', ...quote(blocks(node.content, options), '>')];
+    case 'callout': return ['> ' + formatCalloutHeader(node.attrs), ...quote(blocks(node.content, options), '>')];
     case 'taskReference': {
       const taskId = String(node.attrs?.taskId ?? '');
       const title = typeof node.attrs?.draftTitle === 'string' ? node.attrs.draftTitle : options?.taskTitle?.(taskId);
@@ -454,8 +436,8 @@ function parsePlanItems(inner: string[], state: ParseState, groupId?: string): E
   try {
     const usedIds = new Set<string>();
     for (const line of inner) {
-      const identity = /\^t=([\w-]+)\s*$/.exec(line);
-      if (identity) usedIds.add(identity[1]);
+      const info = planTaskLineInfo(line);
+      if (info.taskId) usedIds.add(info.taskId);
     }
     for (const id of usedIds) {
       const ref = state.byId.get(id);
@@ -464,16 +446,19 @@ function parsePlanItems(inner: string[], state: ParseState, groupId?: string): E
     const out: EditorNode[] = [];
     for (const line of inner) {
       if (isBlank(line)) continue;
-      const task = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[([ xX])\]\s*)?(.*)$/.exec(line);
-      const raw = task ? task[2] : line.trim();
-      const identity = /\s*\^t=([\w-]+)\s*$/.exec(raw);
-      const title = decodeTitle((identity ? raw.slice(0, identity.index) : raw).replace(/\s+$/, ''));
-      if (identity) {
-        const taskId = identity[1];
+      const info = planTaskLineInfo(line);
+      const title = decodeTitle(info.title);
+      if (info.taskId) {
+        const taskId = info.taskId;
         const prev = state.byId.get(taskId);
         const known = state.taskTitle?.(taskId);
         let draftTitle: string | undefined;
-        if (title !== '' && (known === undefined || title !== known)) draftTitle = title;
+        // 已有事项可以把标题清空：空标题是一项合法的标题修改，会以带版本的草稿同步到任务库。
+        if (known === undefined) {
+          if (title !== '') draftTitle = title;
+        } else if (title !== known) {
+          draftTitle = title;
+        }
         const draftVersion = draftTitle === undefined ? undefined : (prev?.draftVersion ?? state.taskVersion?.(taskId) ?? null);
         out.push({
           type: 'taskReference',
@@ -530,18 +515,28 @@ function parseBlocks(source: string[], state: ParseState): EditorNode[] {
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) { out.push({ type: 'heading', attrs: { level: heading[1].length }, content: parseInline(heading[2]) }); continue; }
     if (/^---+\s*$/.test(line)) { out.push({ type: 'horizontalRule' }); continue; }
-    if (/^>/.test(line)) {
+    if (/^[ \t]*>/.test(line)) {
       let cursor = index;
       const body: string[] = [];
-      while (cursor < source.length && /^>/.test(source[cursor])) {
-        const inner = source[cursor].replace(/^> ?/, '');
-        // 标注的 `[!图标]` 行开启新块，不能并进上一段引用。
-        if (body.length && /^\[!.*\]$/.test(inner)) break;
+      while (cursor < source.length) {
+        const inner = unquoteLine(source[cursor]);
+        if (inner === null) break;
+        // 同一引用层级里新的 `[!type]` 头开启另一段标注。
+        if (body.length && parseCalloutHeader(inner)) break;
         body.push(inner); cursor++;
       }
-      const callout = /^\[!(.*)\]$/.exec(body[0] ?? '');
-      if (callout) out.push({ type: 'callout', attrs: { icon: callout[1] || '💡' }, content: parseBlocks(body.slice(1), state) });
-      else out.push({ type: 'blockquote', content: parseBlocks(body, state) });
+      const header = parseCalloutHeader(body[0] ?? '');
+      if (header) {
+        out.push({
+          type: 'callout',
+          attrs: {
+            type: header.type,
+            ...(header.title ? { title: header.title } : {}),
+            ...(header.fold ? { fold: header.fold } : {})
+          },
+          content: parseBlocks(body.slice(1), state)
+        });
+      } else out.push({ type: 'blockquote', content: parseBlocks(body, state) });
       index = cursor - 1;
       continue;
     }

@@ -9,7 +9,7 @@ test('设置大弹窗分栏滚动、快捷键搜索及窄窗口布局',async()=>
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await launchApp({userData:dir});
  try{
-  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   await page.setViewportSize({width:1280,height:900});await page.keyboard.press('F1');const modal=page.locator('.settings-modal');await expect(modal).toBeVisible();
   const box=(await modal.boundingBox())!;expect(box.width).toBeGreaterThan(1100);expect(box.height).toBeGreaterThan(800);expect(box.x).toBeGreaterThanOrEqual(0);expect(box.y).toBeGreaterThanOrEqual(0);
   const details=modal.locator('.settings-details');expect(await details.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);await details.evaluate(el=>el.scrollTo(0,500));expect(await modal.locator('.settings-navigation').evaluate(el=>el.scrollTop)).toBe(0);

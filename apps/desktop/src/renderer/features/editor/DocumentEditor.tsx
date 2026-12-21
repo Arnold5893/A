@@ -149,8 +149,9 @@ function EditorLoaded({ node, initial, notify, navigate, refresh, run }: LoadedP
 
     // 任务标题是任务库的事实；源文本里的标题只是可编辑缓存。外部改了标题而这里没改过时，
     // 先把缓存同步到数据库，避免下一次保存把旧标题当成草稿写回任务库。
+    const taskRefs = textApi.current.getPlanTaskTitles();
     const titleUpdates = new Map<string, string>();
-    for (const ref of textApi.current.getPlanTaskTitles()) {
+    for (const ref of taskRefs) {
       const task = taskFor(ref.taskId);
       const baseline = titleBaseline.current.get(ref.taskId);
       if (task && baseline !== undefined && ref.title === baseline && ref.title !== task.title) titleUpdates.set(ref.taskId, task.title);
@@ -164,8 +165,7 @@ function EditorLoaded({ node, initial, notify, navigate, refresh, run }: LoadedP
       taskTitle: id => taskFor(id)?.title,
       taskVersion: id => taskFor(id)?.version,
     });
-    const { content, titles, incomplete } = preparePlanSave(next, previousRefs);
-    if (incomplete) return;
+    const { content, titles } = preparePlanSave(next, previousRefs);
 
     // 新写入的事项行先补上 ^t= 身份，再组装保存请求，避免保存期间继续输入导致身份漂移。
     if (titles.size) textApi.current.anchorTasks([...titles.entries()].map(([taskId, title]) => ({ taskId, title })));

@@ -9,7 +9,7 @@ test('周视图精简网格、紧凑全天事项与完成框',async()=>{
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await launchApp({userData:dir});
  try{
-  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   await page.clock.setFixedTime(new Date('2026-12-03T04:00:00Z'));
   const ids=await page.evaluate(async()=>{
    type Task=import('../../packages/contracts/index.js').TaskDTO;

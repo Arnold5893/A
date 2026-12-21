@@ -38,7 +38,21 @@ export async function syncReferences(tx: Tx, ownerId: string, documentId: string
   const findDrafts=(n:EditorNode)=>{if(n.type==='taskReference'&&typeof n.attrs?.draftTitle==='string'){drafts.push({id:String(n.attrs.taskId),title:n.attrs.draftTitle,version:n.attrs.draftVersion});delete n.attrs.draftTitle;delete n.attrs.draftVersion;}n.content?.forEach(findDrafts);};findDrafts(content);
   if(drafts.length){
     const plan=await tx.dailyPlanIndex.findFirst({where:{ownerId,documentId}});if(!plan)fail('NOT_DAILY_PLAN','普通文档不支持计划框');
-    for(const draft of drafts){if(!draft.title.trim()||draft.title.length>10000)fail('BAD_TITLE','请输入有效事项标题');const existing=await tx.task.findUnique({where:{id:draft.id}});if(existing){if(existing.ownerId!==ownerId)fail('BAD_REFERENCE','事项引用无权限');if(existing.title!==draft.title){if(existing.deletedAt||draft.version!==existing.version)fail('VERSION_CONFLICT','事项已更新，请保留草稿并重新载入后再编辑',409);await tx.task.update({where:{id:draft.id,version:existing.version},data:{title:draft.title,version:{increment:1}}});}}else await tx.task.create({data:{id:draft.id,ownerId,title:draft.title,recordDate:plan.recordDate,dailyDocumentId:documentId}});}
+    for(const draft of drafts){
+      if(draft.title.length>10000)fail('BAD_TITLE','请输入有效事项标题');
+      const existing=await tx.task.findUnique({where:{id:draft.id}});
+      if(existing){
+        if(existing.ownerId!==ownerId)fail('BAD_REFERENCE','事项引用无权限');
+        if(existing.title!==draft.title){
+          if(existing.deletedAt||draft.version!==existing.version)fail('VERSION_CONFLICT','事项已更新，请保留草稿并重新载入后再编辑',409);
+          await tx.task.update({where:{id:draft.id,version:existing.version},data:{title:draft.title,version:{increment:1}}});
+        }
+      }else{
+        // 新事项仍必须有标题；已有事项允许把标题清空，作为一次正常的标题修改。
+        if(!draft.title.trim())fail('BAD_TITLE','请输入有效事项标题');
+        await tx.task.create({data:{id:draft.id,ownerId,title:draft.title,recordDate:plan.recordDate,dailyDocumentId:documentId}});
+      }
+    }
   }
   const taskIds = groups.flatMap(g => g.tasks);
   const ownCount = await tx.task.count({ where: { id: { in: taskIds }, ownerId } });

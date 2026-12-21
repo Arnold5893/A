@@ -9,7 +9,7 @@ test('画廊保持大卡片与固定字号，窄窗口自动换列',async()=>{
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await launchApp({userData:dir});
  try{
-  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   await page.evaluate(async()=>{const boot=(await window.aDesktop!.request<{data:import('../../packages/contracts/index.js').BootstrapDTO}>('bootstrap',{})).data;const folder=boot.nodes.find(n=>n.kind==='folder'&&n.title==='文档')!;for(let i=0;i<4;i++)await window.aDesktop!.request('createNode',{kind:'document',parentId:folder.id,title:`画廊阅读验证 ${i+1}`});});
   await page.reload();await page.locator('.file-tree .tree-label').filter({hasText:/^文档$/}).click({button:'right'});await page.getByRole('button',{name:'打开文件夹总览',exact:true}).click();await expect(page.locator('.gallery-card')).toHaveCount(4);
   const measurements=[];

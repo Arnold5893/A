@@ -9,7 +9,7 @@ test('总记录新增、属性可见性、行菜单评论删除与拖动排序',
  const dir=resolve(`.local/delete-e2e-${randomUUID()}`);await mkdir(dir,{recursive:true});await writeFile(resolve(dir,'config.json'),JSON.stringify({serverUrl:'http://localhost:3101'}));
  const app=await launchApp({userData:dir});
  try{
-  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('事项名称').first()).toBeVisible();
+  const page=await app.firstWindow();await openLocalWorkspace(page);await expect(page.getByLabel('文档标题')).toBeVisible();
   await page.evaluate(async()=>{await window.aDesktop!.request('createTask',{title:'排序参照记录',recordDate:'2026-12-02',directRecords:true});});await page.reload();
   await page.getByRole('button',{name:'总记录',exact:true}).first().click();await expect(page.getByRole('table')).toBeVisible();
   await page.getByRole('button',{name:'筛选',exact:true}).click();await page.getByRole('button',{name:'全部',exact:true}).click();
