@@ -11,6 +11,7 @@ import { addQuotePrefix, clearBlockPrefix, linePrefixChange, parseLinePrefix, re
 import { readImages } from './DocumentImage';
 import { registerSearchView } from './document-search';
 import { imageMarkdown, parseImageText } from '../../../../../../packages/editor/project.js';
+import { findLiveInlineSpans, INLINE_FORMAT_KIND_NODE, INLINE_FORMAT_MASK_NODES, INLINE_FORMAT_NODE_KIND, INLINE_FORMAT_NODE_MARK, type ExistingInlineSpan, type InlineMask, type LiveInlineKind } from '../../../../../../packages/editor/inline-preview.js';
 import { nextTaskLinePrefix, parseTaskLine, planTaskLineInfo, planTaskSourceLine, replacePlanTaskTitle } from '../../../../../../packages/editor/task-line.js';
 import { calloutDefaultTitle, calloutDefinition, calloutIconSvg, formatCalloutHeader, normalizeCalloutAttrs, parseCalloutHeader, type CalloutAttrs, type CalloutHeader } from '../../../../../../packages/editor/callout.js';
 import { IMAGE_MAX_WIDTH, IMAGE_MIN_WIDTH } from '../../../../../../packages/contracts/images.js';
@@ -108,8 +109,15 @@ const MARK_NODES: Record<string, string> = {
   Highlight: 'cm-md-highlight',
   InlineCode: 'cm-md-code-inline'
 };
+const LIVE_INLINE_CLASSES: Record<LiveInlineKind, string> = {
+  bold: 'cm-md-strong',
+  italic: 'cm-md-em',
+  strike: 'cm-md-strike',
+  highlight: 'cm-md-highlight'
+};
+const INLINE_MARK_CLASS = 'cm-md-mark cm-md-inline-mark';
 const HIDDEN_MARKS = new Set(['HeaderMark', 'EmphasisMark', 'StrikethroughMark', 'HighlightMark', 'CodeMark', 'LinkMark', 'URL', 'CodeInfo', 'QuoteMark']);
-/** 行内标记只在光标进入/选中对应内容时露出，和 Obsidian Live Preview 一致；光标在行尾不算。 */
+/** 行内标记在光标触及整个格式区间（包含两侧标记）时露出，以便逐个编辑标记字符。 */
 const INLINE_MARK_PARENTS = new Set(['StrongEmphasis', 'Emphasis', 'Strikethrough', 'Highlight', 'InlineCode', 'Link']);
 const HEADING_CLASSES: Record<string, string> = { ATXHeading1: 'cm-md-h1', ATXHeading2: 'cm-md-h2', ATXHeading3: 'cm-md-h3', ATXHeading4: 'cm-md-h4', ATXHeading5: 'cm-md-h5', ATXHeading6: 'cm-md-h6' };
 const ATOM_FENCES = new Set(['calendarView', 'recordView', 'documentCollection', 'childDocument', 'habitDefinitionReference']);
@@ -2214,6 +2222,7 @@ function validTableBlockAt(state: EditorState, lineNo: number): { start: number;
 function buildDecorations(state: EditorState, runtime: Runtime, options: TableBuildOptions = {}): { decorations: DecorationSet; atomic: DecorationSet; pending: TableWidget | null } {
   const doc = state.doc;
   const active = selectionLines(state);
+  const tree = syntaxTree(state);
   const callbacks = runtime.getCallbacks();
   const touches: Touch[] = [];
   const atomicTouches: { from: number; to: number }[] = [];
@@ -2531,8 +2540,60 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
     lineNo++;
   }
 
+  // 当前行的临时行内预览：标准语法树无法表示未闭合标记，只在光标所在行补全，
+  // 不改变源文本，也不把不完整 Markdown 当作全局语义。补全的标记始终可见，
+  // 完整格式化仍由下面的语法树与原子范围接管。
+  const suppressedInline = new Set<string>();
+  const previewLines = new Set<number>();
+  for (const range of state.selection.ranges) previewLines.add(doc.lineAt(range.head).number);
+  for (const lineNo of previewLines) {
+    const line = doc.line(lineNo);
+    if (!/[*_~=]/.test(line.text)) continue;
+    if (blockRanges.some(([from, to]) => line.from >= from && line.to <= to)) continue;
+    const existing: ExistingInlineSpan[] = [];
+    const masks: InlineMask[] = [];
+    tree.iterate({
+      from: line.from,
+      to: line.to,
+      enter: node => {
+        if (INLINE_FORMAT_MASK_NODES.has(node.name)) {
+          const from = Math.max(node.from, line.from) - line.from;
+          const to = Math.min(node.to, line.to) - line.from;
+          if (to > from) masks.push({ from, to });
+          return false;
+        }
+        const kind = INLINE_FORMAT_NODE_KIND[node.name];
+        if (!kind) return undefined;
+        if (node.from < line.from || node.to > line.to) return undefined;
+        const markerName = INLINE_FORMAT_NODE_MARK[node.name];
+        const first = node.node.firstChild;
+        const last = node.node.lastChild;
+        if (first && last && first.name === markerName && last.name === markerName) {
+          existing.push({
+            kind,
+            from: node.from - line.from,
+            to: node.to - line.from,
+            openFrom: first.from - line.from,
+            openTo: first.to - line.from,
+            closeFrom: last.from - line.from,
+            closeTo: last.to - line.from
+          });
+        }
+        return undefined;
+      }
+    });
+    const live = findLiveInlineSpans(line.text, existing, masks);
+    for (const span of live.spans) {
+      for (const kind of span.kinds) addMark(line.from + span.from, line.from + span.to, LIVE_INLINE_CLASSES[kind]);
+      addMark(line.from + span.openFrom, line.from + span.openTo, INLINE_MARK_CLASS);
+      if (span.closeFrom !== null && span.closeTo !== null) addMark(line.from + span.closeFrom, line.from + span.closeTo, INLINE_MARK_CLASS);
+    }
+    for (const span of live.suppress) {
+      suppressedInline.add(`${INLINE_FORMAT_KIND_NODE[span.kind]}:${line.from + span.from}:${line.from + span.to}`);
+    }
+  }
+
   // 语法树装饰：整篇计算（StateField 里的块级装饰不支持按视口裁剪的 ViewPlugin）。
-  const tree = syntaxTree(state);
   tree.iterate({
       from: 0,
       to: doc.length,
@@ -2542,6 +2603,7 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
         const nTo = node.to;
         if (insideRanges(blockRanges, nFrom, nTo)) return false;
         if (name === 'Document') return undefined;
+        if (suppressedInline.has(`${name}:${nFrom}:${nTo}`)) return false;
         // 投影是「一行一块」，但 CommonMark 会把连续行当成同一段；跨行的行内标记一律不认。
         if (['StrongEmphasis', 'Emphasis', 'Strikethrough', 'Highlight', 'InlineCode', 'Link', 'Image'].includes(name)
           && doc.lineAt(nFrom).number !== doc.lineAt(Math.max(nFrom, nTo - 1)).number) return false;
@@ -2595,15 +2657,15 @@ function buildDecorations(state: EditorState, runtime: Runtime, options: TableBu
           const last = doc.lineAt(end).number;
           const parent = node.node.parent;
           const inlineParent = parent && INLINE_MARK_PARENTS.has(parent.name) ? parent : null;
-          // 未闭合的零散标记不是 EmphasisMark/CodeMark，会自然作为普通文本保留；
-          // 已闭合格式的分隔符在光标进入对应内容时露出，离开后再收起（和 Obsidian Live Preview 一致）。
+          // 未闭合的零散标记不是 EmphasisMark/CodeMark，由上面的行内预览补全；
+          // 已闭合格式的分隔符在整个格式区间（含两侧边界）被触及、选中时露出，便于逐字符编辑。
           let reveal = false;
           if (inlineParent) {
-            reveal = state.selection.ranges.some(range => range.from <= inlineParent.to - 1 && range.to >= inlineParent.from + 1);
+            reveal = state.selection.ranges.some(range => range.from <= inlineParent.to && range.to >= inlineParent.from);
           } else {
             for (let n = first; n <= last; n++) if (active.has(n)) { reveal = true; break; }
           }
-          if (reveal) addMark(nFrom, end, 'cm-md-mark');
+          if (reveal) addMark(nFrom, end, inlineParent ? INLINE_MARK_CLASS : 'cm-md-mark');
           else if (end > nFrom) addReplace(nFrom, end, hiddenMark);
           return false;
         }

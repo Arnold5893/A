@@ -70,6 +70,9 @@ test('内联 Markdown、光标移动与列表/任务连续输入', async () => {
     expect(await body.innerText()).not.toContain('**');
 
     await resetDoc(body, '**bold**', 8);
+    await expect(body.locator('.cm-md-inline-mark')).toHaveText(['**', '**']);
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(() => selection(body)).toEqual({ from: 7, to: 7, head: 7 });
     await page.keyboard.press('ArrowLeft');
     await expect.poll(() => selection(body)).toEqual({ from: 6, to: 6, head: 6 });
     await page.keyboard.press('ArrowLeft');
@@ -145,6 +148,81 @@ test('内联 Markdown、光标移动与列表/任务连续输入', async () => {
     await page.keyboard.press('Enter');
     await page.keyboard.type('b');
     await expect.poll(() => docText(body)).toBe('  - a\n  - b');
+  } finally {
+    await closeDocument(ctx);
+  }
+});
+
+test('未闭合行内格式在编辑行预览，标记可见并可逐字符删除', async () => {
+  const ctx = await freshDocument();
+  try {
+    const { page, body } = ctx;
+    const markers = () => body.locator('.cm-md-inline-mark');
+
+    // 输入 ==test / ==test= / ==test== 时，内容始终高亮。
+    await resetDoc(body, '', 0);
+    await page.keyboard.type('==test');
+    await expect.poll(() => docText(body)).toBe('==test');
+    await expect(markers()).toHaveText(['==']);
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['test']);
+    await page.keyboard.type('=');
+    await expect.poll(() => docText(body)).toBe('==test=');
+    await expect(markers()).toHaveText(['==', '=']);
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['test']);
+    await page.keyboard.type('=');
+    await expect.poll(() => docText(body)).toBe('==test==');
+    await expect(markers()).toHaveText(['==', '==']);
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['==test==']);
+
+    // 从闭合标记末尾退格时，一次只删一个等号，未闭合期间继续预览高亮。
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => docText(body)).toBe('==test=');
+    await expect(markers()).toHaveText(['==', '=']);
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['test']);
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => docText(body)).toBe('==test');
+    await expect(markers()).toHaveText(['==']);
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['test']);
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => docText(body)).toBe('==tes');
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['tes']);
+
+    // 光标位于该格式区间（包含首尾边界）的任意位置时，标记均显示；离开区间才收起。
+    for (let pos = 0; pos <= 8; pos++) {
+      await resetDoc(body, '==test==', pos);
+      await expect(markers()).toHaveText(['==', '==']);
+    }
+    await resetDoc(body, '==test== x', 9);
+    await expect(markers()).toHaveCount(0);
+    await resetDoc(body, '==test== x', 8);
+    await expect(markers()).toHaveText(['==', '==']);
+
+    // 粗体、斜体、删除线走同一套规则；删除粗体的一个闭合星号不会退化成斜体。
+    for (const item of [
+      { source: '**test**', open: '**', close: '**', style: 'cm-md-strong', after1: '**test*', text1: 'test', after2: '**test', text2: 'test' },
+      { source: '*test*', open: '*', close: '*', style: 'cm-md-em', after1: '*test', text1: 'test', after2: '*tes', text2: 'tes' },
+      { source: '~~test~~', open: '~~', close: '~~', style: 'cm-md-strike', after1: '~~test~', text1: 'test', after2: '~~test', text2: 'test' }
+    ]) {
+      await resetDoc(body, item.source, item.source.length);
+      await expect(markers()).toHaveText([item.open, item.close]);
+      await page.keyboard.press('Backspace');
+      await expect.poll(() => docText(body)).toBe(item.after1);
+      await expect(markers()).toHaveText([item.open, item.close.slice(0, -1)].filter(Boolean));
+      await expect(body.locator(`.${item.style}`)).toHaveText([item.text1]);
+      await page.keyboard.press('Backspace');
+      await expect.poll(() => docText(body)).toBe(item.after2);
+      await expect(markers()).toHaveText([item.open]);
+      await expect(body.locator(`.${item.style}`)).toHaveText([item.text2]);
+    }
+    await resetDoc(body, '**test*', 7);
+    await expect(body.locator('.cm-md-strong')).toHaveText(['test']);
+    await expect(body.locator('.cm-md-em')).toHaveCount(0);
+
+    // 未闭合语法不是全局 Markdown 语义：非编辑行仍显示源码，进入该行后才预览。
+    await resetDoc(body, '==test\nother', 12);
+    await expect(body.locator('.cm-md-highlight')).toHaveCount(0);
+    await resetDoc(body, '==test\nother', 2);
+    await expect(body.locator('.cm-md-highlight')).toHaveText(['test']);
   } finally {
     await closeDocument(ctx);
   }

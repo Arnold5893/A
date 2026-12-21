@@ -186,6 +186,9 @@ test('清空计划事项标题并留下空复选框再切页，不产生幽灵�
     await expect.poll(async () => /^- \[ \]  \^t=/m.test(await sourceText(body))).toBe(true);
     await expect.poll(async () => (await readTaskTitles(page, id)).includes('')).toBe(true);
     await expect.poll(() => readDraftSource(page, id)).toBeNull();
+    // 旧版本地 worker 不接受已有任务清空标题，会保留旧标题并显示保存失败横幅；当前版本不得出现该状态。
+    await expect(page.locator('.draft-banner')).toHaveCount(0);
+    await expect(page.locator('.save-state')).toHaveText('已保存');
     await expect(page.getByRole('status').filter({ hasText: '已恢复原标题' })).toHaveCount(0);
     const after = await switchAwayAndBack(page);
     await assertBlankTask(page, after, id, 4);
