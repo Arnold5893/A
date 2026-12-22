@@ -482,3 +482,30 @@ test('标注、代码块、图片与查找替换', async () => {
     await closeDocument(ctx);
   }
 });
+
+test('点击图片后文字光标落在图片外，仍可删除选中的图片', async () => {
+  const ctx = await freshDocument();
+  try {
+    const { page, body } = ctx;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR4nO3NMQ0AAAgDsElGClKQiAw4mvRvqudExGKxWCwWi8VisVj8N14ah+lqjfdamwAAAABJRU5ErkJggg==', 'base64');
+    await resetDoc(body, '', 0);
+    await page.locator('input[aria-label="选择图片"]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png });
+    const frame = page.locator('.cm-md-image-frame');
+    await expect(frame).toHaveCount(1);
+    await frame.click();
+    await expect(frame).toHaveClass(/selected/);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains('cm-content') ?? false)).toBe(true);
+    const before = await docText(body);
+    await page.keyboard.type('X');
+    await expect.poll(() => docText(body)).toBe(`${before}X`);
+    await expect(frame).toHaveCount(1);
+    await expect(frame).not.toHaveClass(/selected/);
+    await frame.click();
+    await expect(frame).toHaveClass(/selected/);
+    await page.keyboard.press('Delete');
+    await expect(frame).toHaveCount(0);
+    await expect.poll(() => docText(body)).not.toContain('data:image');
+  } finally {
+    await closeDocument(ctx);
+  }
+});

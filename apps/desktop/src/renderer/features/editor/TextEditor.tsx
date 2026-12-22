@@ -823,11 +823,13 @@ class PlanTableWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+type ImageFrameElement = HTMLElement & { imageSelectionCleanup?: () => void };
+
 class ImageWidget extends WidgetType {
   constructor(readonly src: string, readonly alt: string, readonly title: string, readonly width: number | null, readonly from: number, readonly to: number, readonly raw: string) { super(); }
   eq(other: ImageWidget) { return other.src === this.src && other.alt === this.alt && other.title === this.title && other.width === this.width && other.from === this.from && other.to === this.to; }
   toDOM(view: EditorView) {
-    const frame = document.createElement('div');
+    const frame = document.createElement('div') as ImageFrameElement;
     frame.className = 'document-image-frame cm-md-image-frame';
     frame.contentEditable = 'false';
     frame.dataset.imageFrom = String(this.from);
@@ -907,11 +909,66 @@ class ImageWidget extends WidgetType {
       frame.classList.toggle('selected', next);
       image.classList.toggle('ProseMirror-selectednode', next);
     };
+    let removeImageSelection: () => void = () => {};
+    const onImagePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && frame.contains(event.target)) return;
+      removeImageSelection();
+    };
+    const onImageKeyDown = (event: KeyboardEvent) => {
+      // 焦点还在图片/缩放手柄时，让图片自己的键盘处理负责缩放、删除和退出。
+      if (event.target instanceof Node && frame.contains(event.target)) return;
+      if (event.isComposing || event.keyCode === 229) { removeImageSelection(); return; }
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        event.preventDefault(); event.stopPropagation();
+        if (view.dom.contains(frame) && this.to <= view.state.doc.length) {
+          const current = view.state.doc.sliceString(this.from, this.to);
+          if (current === this.raw || parseImageText(current)) {
+            view.dispatch({ changes: { from: this.from, to: this.to, insert: '' }, selection: EditorSelection.cursor(this.from), annotations: isolateHistory.of('full') });
+          }
+        }
+        removeImageSelection();
+        view.focus();
+        return;
+      }
+      removeImageSelection();
+    };
+    removeImageSelection = () => {
+      frame.classList.remove('selected');
+      image.classList.remove('ProseMirror-selectednode');
+      view.dom.removeEventListener('keydown', onImageKeyDown, true);
+      document.removeEventListener('pointerdown', onImagePointerDown, true);
+      if (frame.imageSelectionCleanup === removeImageSelection) delete frame.imageSelectionCleanup;
+    };
+    const parkAfterImage = () => {
+      const doc = view.state.doc;
+      const line = doc.lineAt(Math.min(this.to, doc.length));
+      if (line.number < doc.lines) {
+        view.dispatch({ selection: EditorSelection.cursor(doc.line(line.number + 1).from), scrollIntoView: true });
+      } else {
+        // 图片是块级部件；如果它正好在文档末尾，补一个空行作为图片后面的文字位置。
+        view.dispatch({ changes: { from: doc.length, insert: '\n' }, selection: EditorSelection.cursor(doc.length + 1), scrollIntoView: true, annotations: isolateHistory.of('full') });
+      }
+    };
+    const activateForEditing = () => {
+      for (const other of view.dom.querySelectorAll<ImageFrameElement>('.cm-md-image-frame.selected')) {
+        if (other === frame) continue;
+        other.imageSelectionCleanup?.();
+        other.classList.remove('selected');
+        other.querySelector<HTMLElement>('img')?.classList.remove('ProseMirror-selectednode');
+      }
+      removeImageSelection();
+      select(true);
+      parkAfterImage();
+      frame.imageSelectionCleanup = removeImageSelection;
+      view.dom.addEventListener('keydown', onImageKeyDown, true);
+      document.addEventListener('pointerdown', onImagePointerDown, true);
+      view.focus();
+    };
     frame.addEventListener('mousedown', event => event.stopPropagation());
     frame.addEventListener('click', event => {
+      if (event.target instanceof Element && event.target.closest('.image-resize-handle')) return;
       event.preventDefault(); event.stopPropagation();
-      select(true);
-      frame.focus({ preventScroll: true });
+      activateForEditing();
     });
     frame.addEventListener('keydown', event => {
       const key = event.key.toLowerCase();
@@ -929,8 +986,7 @@ class ImageWidget extends WidgetType {
         }
       } else if (event.key === 'Enter') {
         event.preventDefault(); event.stopPropagation();
-        view.dispatch({ selection: EditorSelection.cursor(this.from), scrollIntoView: true });
-        view.focus();
+        activateForEditing();
       }
     });
     frame.tabIndex = 0;
@@ -938,6 +994,7 @@ class ImageWidget extends WidgetType {
     return frame;
   }
   ignoreEvent() { return true; }
+  destroy(dom: HTMLElement) { (dom as ImageFrameElement).imageSelectionCleanup?.(); }
 }
 
 class CodeBlockWidget extends WidgetType {
